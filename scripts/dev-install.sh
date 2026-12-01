@@ -5,8 +5,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source scripts/lib.sh
 
-MODELS="$HOME/.local/share/omatalk/models"
-
 die() {
   echo "error: $1" >&2
   exit 1
@@ -31,13 +29,6 @@ newest_tag_version() {
 for tool in makepkg vercmp sudo pacman; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     die "$tool is required; nothing was changed"
-  fi
-done
-
-for pin in MODEL_FILE VOICES_FILE; do
-  file="$(installer_pin setup.sh "$pin")"
-  if [ ! -f "$MODELS/$file" ]; then
-    die "$MODELS/$file is missing; run omatalk setup first. Nothing was changed"
   fi
 done
 
