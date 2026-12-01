@@ -177,6 +177,32 @@ Then delete the Omatalk `o.bind` line for F8 from `~/.config/hypr/bindings.lua`.
 Daemon, models, and config stay, and F8 still speaks. `omatalk setup` leaves a
 disabled plugin alone once it is linked.
 
+## Build from source
+
+This builds the `omatalk-bin` package from master and installs it. You need
+Omarchy on x86_64.
+
+Install the dependencies. The second line adds Rust only if you don't have
+cargo:
+
+```sh
+omarchy pkg add base-devel git onnxruntime-cpu espeak-ng pipewire-audio libpulse wl-clipboard libnotify
+command -v cargo >/dev/null || omarchy pkg add rust
+```
+
+Clone, build, install, and set up. Run the script as your user. It asks for
+sudo when it installs the package:
+
+```sh
+git clone https://github.com/zerobearing2/omatalk.git
+cd omatalk
+scripts/dev-install.sh
+omatalk setup
+```
+
+Use a full clone, because the package version comes from the git tags. To
+update, run `git pull --tags && scripts/dev-install.sh` in the clone.
+
 ## Troubleshooting
 
 **Red megaphone, or F8 says the Daemon is not running.** Check the Daemon, then

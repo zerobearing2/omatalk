@@ -34,7 +34,7 @@ selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
   deletes each user's plugin link, but only a link into `/usr/share/omatalk/`.
 - `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/dev` as
   `omatalk-bin` at `<newest tag>.r<commits>.g<sha>` and runs
-  `sudo pacman -U` on it. It needs models from an earlier `omatalk setup`.
+  `sudo pacman -U` on it. On a new machine, run `omatalk setup` afterwards.
   `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup`
   goes back. The drop disables the unit and removes the plugin link, so setup
   must run again.

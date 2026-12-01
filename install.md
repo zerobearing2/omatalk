@@ -117,4 +117,4 @@ ASK_FROM="${HOME}/.local/share/omatalk-install-answer" bash -c "$(curl -fsSL htt
 
 ## Optional: Dogfood this checkout
 
-After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It downloads nothing. The model files must already be present. `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup` returns to the published package. The drop disables the unit and removes the plugin link, so setup must run again.
+After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It does not download the models. `omatalk setup` does. `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup` returns to the published package. The drop disables the unit and removes the plugin link, so setup must run again.
