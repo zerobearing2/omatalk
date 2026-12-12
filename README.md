@@ -44,6 +44,11 @@ while speaking, and red when the Daemon reported an error or the bar lost it for
 more than 3 seconds. Click it to set the voice, speed, media pause, and wake
 lead. Picking a voice speaks a short sample.
 
+A new install places the megaphone behind the bar's tray chevron, so open the
+chevron to see it. A bar that already carries the megaphone keeps it where it
+is. To move it, run `omarchy bar move zerobearing.omatalk --section tray`, or
+`--section right` for the bar itself.
+
 ![Omatalk's config panel: voice, speed, and playback](public/images/omatalk-config-panel.png)
 
 From a terminal:
