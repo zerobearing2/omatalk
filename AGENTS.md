@@ -77,6 +77,10 @@ replaced widget. Edit the QML in place, then
 `ln -sfn $PWD/plugin/zerobearing.omatalk ~/.config/omarchy/plugins/zerobearing.omatalk`
 and `omarchy-shell -q shell rescanPlugins` to try a change before packaging.
 
+Write theme colors as `Commons.Color`, with `import qs.Commons as Commons`
+beside `import qs.Commons`, as the Omarchy shell does. Qt 6.12's QtQuick has its
+own `Color` singleton, and in `qmltestrunner` a bare `Color` resolves to it.
+
 ## Release
 
 `master` is the dev line, and pushing to it publishes nothing. A release is a
@@ -244,13 +248,10 @@ Single-context: `GLOSSARY.md` at root + `docs/adr/`. See `docs/agents/domain.md`
 `omarchy plugin validate`, and the QML tests. The QML tests need
 `qmltestrunner` (`/usr/lib/qt6/bin/qmltestrunner`): they skip with a note when
 it is missing, and CI sets `CI` so a missing runner fails there. Any `QWARN`
-line fails the run, even when every test passes. Run `make test-plugin` as well
-as `cargo test` for a plugin change.
-
-Write the theme's colours as `Commons.Color`, through
-`import qs.Commons as Commons`, as the Omarchy shell does. Qt 6.12's QtQuick
-has its own `Color` singleton, and a bare `Color` resolves to it in
-`qmltestrunner`, because Qt looks up C++ types before QML singletons.
+or `QCRITICAL` line fails the run, even when every test passes. The runner
+prints only warnings raised inside a test function, so load the component under
+test in `init()`. Run `make test-plugin` as well as `cargo test` for a plugin
+change.
 
 ### Marketplace listing
 
