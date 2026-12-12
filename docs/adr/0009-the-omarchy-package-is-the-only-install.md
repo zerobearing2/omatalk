@@ -47,7 +47,7 @@ Now `omarchy pkg add omatalk-bin && omatalk setup` is the one install, and
   into `/usr/share/omatalk/`. `restart-user-services.hook` runs `try-restart` on each
   online user manager after an upgrade, so nobody keeps running a deleted
   binary. A failed restart never fails the update. The hooks and their scripts
-  live in `packaging/dev/` and are copied into the recipe in omacom/omarchy-pkgs.
+  live in `packaging/omatalk-bin/` and are copied into the recipe in omacom/omarchy-pkgs.
 - `install.sh` becomes a migration shim. It installs the package and execs
   `omatalk setup`, which does the migration. Old
   binaries' `omatalk upgrade` and the site's dispatcher both reach it through
@@ -79,7 +79,7 @@ Considered and rejected:
   in the hot process for a job pacman already has a hook for.
 
 Consequences: a dev build is a package too. `scripts/dev-install.sh` builds
-`packaging/dev` at `<newest tag>.r<commits>.g<sha>`, which sorts above that
+`packaging/omatalk-bin` at `<newest tag>.r<commits>.g<sha>`, which sorts above that
 tag and below the next RC or release, so `omarchy update` leaves it alone until
 one ships. A curl-era user who has not migrated keeps the v1.2.2 plugin
 checkout, which still calls `~/.local/bin/omatalk`, until `omatalk setup` replaces it.
