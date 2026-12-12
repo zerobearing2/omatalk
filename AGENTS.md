@@ -111,8 +111,8 @@ users as its own package asset: `omatalk-bin-x86_64.pkg.tar.zst` with its
 `sudo pacman -U` on the file. A remote-URL `pacman -U` fails under the default
 `SigLevel`, which wants a `.sig`, and releases are not signed. The one-liner on
 the site and README reaches the latest release through `releases/latest`, so a
-release that does not take it reaches no one while `HOLD_LATEST` is on, below
-(`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`).
+release that does not take it, an RC or an old line's hotfix, reaches no one
+through it (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`).
 
 Once OPR merges, a version bump needs no PR to omarchy-pkgs. OPR's
 `sync-upstream.yml` reads the recipe's GitHub Releases watch every 6 hours.
@@ -142,12 +142,6 @@ the result. RCs never take it. A
 stable release takes it only when its version is numerically higher than the
 current latest. If the script cannot read it (anything but a 404), it refuses
 before it pushes.
-
-Until omatalk-bin is in OPR, `HOLD_LATEST` in `scripts/release.sh` holds every
-release: a stable release publishes with `--latest=false`, so the site and curl
-users' upgrades stay on v0.11.0. Once OPR publishes, promote the release with
-`gh release edit vX.Y.Z --latest && gh workflow run pages.yml`, and delete the
-switch, its test, and the `OMATALK_HOLD_LATEST=0` lines in `tests/release.rs`.
 
 The release assets are the tarball `omatalk-x86_64.tar.gz`, the package
 `omatalk-bin-x86_64.pkg.tar.zst`, a `.sha256` for each, and the stamped

@@ -18,11 +18,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="zerobearing2/omatalk"
 TARBALL="omatalk-x86_64.tar.gz"
 PACKAGE="omatalk-bin-x86_64.pkg.tar.zst"
-# Until omatalk-bin is in OPR, no release takes releases/latest: taking it
-# deploys the site and sends every curl user's `omatalk upgrade` to the shim,
-# which needs the package. Delete this once OPR publishes, then promote with
-# `gh release edit vX.Y.Z --latest && gh workflow run pages.yml`.
-HOLD_LATEST="${OMATALK_HOLD_LATEST:-1}"
 
 cd "$ROOT"
 source scripts/lib.sh
@@ -218,9 +213,7 @@ fi
 # release at all counts as lower than any version.
 takes_latest=0
 if [ "$mode" = stable ]; then
-  if [ "$HOLD_LATEST" = 1 ]; then
-    takes_latest=0
-  elif [ -z "$latest_before" ]; then
+  if [ -z "$latest_before" ]; then
     takes_latest=1
   elif version_gt "$version" "${latest_before#v}"; then
     takes_latest=1
@@ -290,11 +283,7 @@ elif [ "$takes_latest" -eq 1 ]; then
   channel=(--latest)
 else
   channel=(--latest=false)
-  if [ "$HOLD_LATEST" = 1 ]; then
-    echo "Releases are held until omatalk-bin is in OPR; $tag does not take releases/latest."
-  else
-    echo "$tag is not higher than latest $latest_before; it does not take releases/latest."
-  fi
+  echo "$tag is not higher than latest $latest_before; it does not take releases/latest."
 fi
 
 if ! gh release create "$tag" --repo "$REPO" --verify-tag --title "$tag" \
