@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::exec::{self, Argv};
 use crate::sink::WakeProbe;
 use crate::speech::{
-    Delivery, Engine, SAMPLE_RATE, SpeechError, StopToken, Text, Utterance, s16le,
+    Delivery, Engine, LoadError, SAMPLE_RATE, SpeechError, StopToken, Text, Utterance, s16le,
 };
 
 /// How often the playback thread checks its token while waiting for PCM or
@@ -53,10 +53,15 @@ pub struct Synth {
     jobs: Sender<Job>,
 }
 
+/// Builds the engine again after an unload.
+pub type Loader = Box<dyn Fn() -> Result<Box<dyn Engine>, LoadError> + Send>;
+
 struct Job {
     utterance: Utterance,
     stop: StopToken,
     pcm: SyncSender<Pcm>,
+    /// The press's setting: how long the model may idle after this job.
+    unload_after: Option<Duration>,
 }
 
 enum Pcm {
@@ -65,40 +70,138 @@ enum Pcm {
     Failed(SpeechError),
 }
 
+/// What the synth thread holds, from freshest to freed.
+enum Model {
+    /// Synthesized recently.
+    Hot(Box<dyn Engine>),
+    /// Its arena is shrunk. Also the state at start, before any speech.
+    Rested(Box<dyn Engine>),
+    /// Dropped and trimmed. The next job calls the loader first.
+    Unloaded,
+}
+
+/// A step the synth thread takes on its own when it has been quiet long enough.
+#[derive(Clone, Copy)]
+enum Step {
+    Rest,
+    Unload,
+}
+
+/// How long the synth thread has been quiet, and how long the last press
+/// lets the model idle.
+struct Quiet {
+    since: Instant,
+    unload_after: Option<Duration>,
+}
+
+impl Model {
+    /// The next quiet step and when it is due, or `None` to wait for a job.
+    /// An unload due no later than the rest skips the rest.
+    fn next_step(&self, quiet: &Quiet, rest_after: Duration) -> Option<(Step, Instant)> {
+        let unload = quiet
+            .unload_after
+            .map(|wait| (Step::Unload, quiet.since + wait));
+        match self {
+            Model::Hot(_) => {
+                let rest = (Step::Rest, quiet.since + rest_after);
+                Some(unload.filter(|&(_, at)| at <= rest.1).unwrap_or(rest))
+            }
+            Model::Rested(_) => unload,
+            Model::Unloaded => None,
+        }
+    }
+
+    fn advance(&mut self, step: Step) {
+        *self = match (std::mem::replace(self, Model::Unloaded), step) {
+            (Model::Hot(mut engine), Step::Rest) => {
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| engine.rest()));
+                Model::Rested(engine)
+            }
+            (Model::Hot(engine) | Model::Rested(engine), Step::Unload) => {
+                unload(engine);
+                Model::Unloaded
+            }
+            (model, _) => model,
+        };
+    }
+
+    /// The engine to run a job on, loading it first when unloaded. A failed
+    /// load leaves `self` unloaded, so the next job tries again.
+    fn checkout(&mut self, load: &Loader) -> Result<Box<dyn Engine>, SpeechError> {
+        match std::mem::replace(self, Model::Unloaded) {
+            Model::Hot(engine) | Model::Rested(engine) => Ok(engine),
+            Model::Unloaded => reload(load),
+        }
+    }
+}
+
+/// Frees the engine's memory: glibc keeps most of what the model held
+/// until `malloc_trim` hands it back.
+fn unload(engine: Box<dyn Engine>) {
+    let _ = panic::catch_unwind(AssertUnwindSafe(move || drop(engine)));
+    // SAFETY: malloc_trim only returns free heap pages to the kernel.
+    unsafe { libc::malloc_trim(0) };
+    eprintln!("model unloaded");
+}
+
+/// Runs the loader. A load error or panic fails the press that needed the
+/// model, because the synth thread has no one else to tell.
+fn reload(load: &Loader) -> Result<Box<dyn Engine>, SpeechError> {
+    let started = Instant::now();
+    match panic::catch_unwind(AssertUnwindSafe(load)) {
+        Ok(Ok(engine)) => {
+            eprintln!("model loaded in {} ms", started.elapsed().as_millis());
+            Ok(engine)
+        }
+        Ok(Err(e)) => Err(SpeechError(e.0)),
+        Err(panic) => Err(SpeechError(format!(
+            "internal error: {}",
+            panic_message(&*panic)
+        ))),
+    }
+}
+
 impl Synth {
     /// Moves the engine onto its own thread. Jobs run one at a time in order;
     /// a job whose token already fired is skipped without touching the engine.
-    /// When no job follows a synthesis within `rest_after`, the engine rests once.
-    pub fn spawn(engine: Box<dyn Engine>, rest_after: Duration) -> Synth {
+    /// When no job follows a synthesis within `rest_after`, the engine rests
+    /// once. When none follows within the last job's `unload_after`, the
+    /// engine is dropped and `load` builds it again for the next job.
+    pub fn spawn(engine: Box<dyn Engine>, load: Loader, rest_after: Duration) -> Synth {
         let (jobs, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name(SYNTH_THREAD.into())
-            .spawn(move || synth_loop(engine, rx, rest_after))
+            .spawn(move || synth_loop(engine, load, rx, rest_after))
             .expect("spawn synth thread");
         Synth { jobs }
     }
 }
 
-fn synth_loop(mut engine: Box<dyn Engine>, jobs: Receiver<Job>, rest_after: Duration) {
-    let mut rested = true;
+fn synth_loop(engine: Box<dyn Engine>, load: Loader, jobs: Receiver<Job>, rest_after: Duration) {
+    let mut model = Model::Rested(engine);
+    let mut quiet = Quiet {
+        since: Instant::now(),
+        unload_after: None,
+    };
     loop {
-        let job = if rested {
-            jobs.recv().ok()
-        } else {
-            match jobs.recv_timeout(rest_after) {
-                Ok(job) => Some(job),
-                Err(RecvTimeoutError::Timeout) => {
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| engine.rest()));
-                    rested = true;
-                    continue;
+        let job = match model.next_step(&quiet, rest_after) {
+            None => jobs.recv().ok(),
+            Some((step, due)) => {
+                match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                    Ok(job) => Some(job),
+                    Err(RecvTimeoutError::Timeout) => {
+                        model.advance(step);
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => None,
                 }
-                Err(RecvTimeoutError::Disconnected) => None,
             }
         };
         let Some(Job {
             utterance,
             stop,
             pcm,
+            unload_after,
         }) = job
         else {
             return;
@@ -106,29 +209,48 @@ fn synth_loop(mut engine: Box<dyn Engine>, jobs: Receiver<Job>, rest_after: Dura
         if stop.is_fired() {
             continue;
         }
-        rested = false;
-        // The engine keeps no state across jobs that a panic could corrupt,
-        // so odd input costs one Utterance, not the Daemon.
-        let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            let mut audio = engine.speak(&utterance, &stop);
-            while !stop.is_fired() {
-                let Some(samples) = audio.next() else { break };
-                // A closed channel means playback is gone (player died or stop).
-                if pcm.send(Pcm::Samples(samples?)).is_err() {
-                    break;
-                }
-            }
-            Ok(())
-        }));
+        let result = model.checkout(&load).and_then(|mut engine| {
+            let result = synthesize(&mut *engine, &utterance, &stop, &pcm);
+            model = Model::Hot(engine);
+            result
+        });
+        quiet = Quiet {
+            since: Instant::now(),
+            unload_after,
+        };
         let _ = pcm.send(match result {
-            Ok(Ok(())) => Pcm::End,
-            Ok(Err(e)) => Pcm::Failed(e),
-            Err(panic) => Pcm::Failed(SpeechError(format!(
-                "internal error: {}",
-                panic_message(&*panic)
-            ))),
+            Ok(()) => Pcm::End,
+            Err(e) => Pcm::Failed(e),
         });
     }
+}
+
+/// Sends `utterance`'s audio down `pcm` until it ends, `stop` fires, or
+/// playback is gone. The engine keeps no state across jobs that a panic
+/// could corrupt, so odd input costs one Utterance, not the Daemon.
+fn synthesize(
+    engine: &mut dyn Engine,
+    utterance: &Utterance,
+    stop: &StopToken,
+    pcm: &SyncSender<Pcm>,
+) -> Result<(), SpeechError> {
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut audio = engine.speak(utterance, stop);
+        while !stop.is_fired() {
+            let Some(samples) = audio.next() else { break };
+            // A closed channel means playback is gone (player died or stop).
+            if pcm.send(Pcm::Samples(samples?)).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }))
+    .unwrap_or_else(|panic| {
+        Err(SpeechError(format!(
+            "internal error: {}",
+            panic_message(&*panic)
+        )))
+    })
 }
 
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
@@ -163,6 +285,7 @@ impl Stream {
             notify,
             sink_probe,
             wake_lead,
+            unload_after,
             ..
         } = config;
         let wake = WakeProbe {
@@ -197,6 +320,7 @@ impl Stream {
             },
             stop: stop.clone(),
             pcm: pcm_tx,
+            unload_after: unload_after.get(),
         };
         // The synth thread only exits with the process, so this cannot fail.
         let _ = synth.jobs.send(job);
@@ -390,11 +514,12 @@ fn reap(mut child: Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::WakeLead;
+    use crate::config::{UnloadAfter, WakeLead};
     use crate::speech::Audio;
     use crate::testutil::{TempDir, log_lines, wait_for};
     use std::fs;
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// Yields fixed batches; can block before a batch until the test releases it.
@@ -423,6 +548,11 @@ mod tests {
 
     fn text() -> Text {
         Text::new("Hello.").unwrap()
+    }
+
+    /// For a Synth whose model is never unloaded.
+    fn never_loads() -> Loader {
+        Box::new(|| Err(LoadError("unexpected load".into())))
     }
 
     fn argv(path: &Path) -> Argv {
@@ -463,7 +593,7 @@ mod tests {
         engine: impl Engine + 'static,
         config: Config,
     ) -> (Stream, std::sync::mpsc::Receiver<Outcome>) {
-        let synth = Synth::spawn(Box::new(engine), REST_AFTER);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER);
         let (tx, rx) = std::sync::mpsc::channel();
         let stream = Stream::start(text(), config, &synth, move |outcome| {
             tx.send(outcome).unwrap();
@@ -483,7 +613,7 @@ mod tests {
             "notify",
             &format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}\n", log.display()),
         ));
-        let synth = Synth::spawn(Box::new(engine), REST_AFTER);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER);
         let (tx, rx) = std::sync::mpsc::channel();
         let config = Config {
             notify,
@@ -809,6 +939,7 @@ mod tests {
                 batches: vec![vec![0.1; 24]; 100],
                 before: Arc::new(move |_| *seen.lock().unwrap() += 1),
             }),
+            never_loads(),
             REST_AFTER,
         );
         let run = |player: &Path| {
@@ -841,7 +972,7 @@ mod tests {
         let quiet = Duration::from_millis(100);
         let dir = TempDir::new("rest");
         let rests = Arc::new(Mutex::new(0));
-        let synth = Synth::spawn(Box::new(Rests(rests.clone())), quiet);
+        let synth = Synth::spawn(Box::new(Rests(rests.clone())), never_loads(), quiet);
         let config = config(&echo_player(&dir));
         let count = || *rests.lock().unwrap();
         std::thread::sleep(quiet * 3);
@@ -862,7 +993,7 @@ mod tests {
     #[test]
     fn engine_panic_becomes_internal_error_and_synth_keeps_serving() {
         let dir = TempDir::new("panic");
-        let synth = Synth::spawn(Box::new(Panics), REST_AFTER);
+        let synth = Synth::spawn(Box::new(Panics), never_loads(), REST_AFTER);
         let config = config(&echo_player(&dir));
         for _ in 0..2 {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -929,5 +1060,205 @@ mod tests {
         assert_eq!(settle(Outcome::Finished, true), Outcome::Stopped);
         assert_eq!(settle(failed(), false), failed());
         assert_eq!(settle(Outcome::Finished, false), Outcome::Finished);
+    }
+
+    /// Counts what the synth thread does to the model.
+    #[derive(Clone, Default)]
+    struct Probe {
+        drops: Arc<AtomicUsize>,
+        rests: Arc<AtomicUsize>,
+        loads: Arc<AtomicUsize>,
+    }
+
+    enum Fault {
+        Error,
+        Panic,
+    }
+
+    struct Tracked(Probe);
+
+    impl Engine for Tracked {
+        fn speak<'a>(&'a mut self, _: &'a Utterance, _: &'a StopToken) -> Audio<'a> {
+            Box::new(std::iter::once(Ok(vec![0.1; 24])))
+        }
+
+        fn rest(&mut self) {
+            self.0.rests.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Probe {
+        fn count(counter: &Arc<AtomicUsize>) -> usize {
+            counter.load(Ordering::SeqCst)
+        }
+
+        fn drops(&self) -> usize {
+            Self::count(&self.drops)
+        }
+
+        fn rests(&self) -> usize {
+            Self::count(&self.rests)
+        }
+
+        fn loads(&self) -> usize {
+            Self::count(&self.loads)
+        }
+
+        /// A loader whose nth call (from 0) fails as `faults[n]` says, and
+        /// builds a tracked engine otherwise.
+        fn loader(&self, faults: Vec<Option<Fault>>) -> Loader {
+            let probe = self.clone();
+            Box::new(move || {
+                let n = probe.loads.fetch_add(1, Ordering::SeqCst);
+                match faults.get(n) {
+                    Some(Some(Fault::Error)) => Err(LoadError("model missing".into())),
+                    Some(Some(Fault::Panic)) => panic!("loader blew up"),
+                    _ => Ok(Box::new(Tracked(probe.clone()))),
+                }
+            })
+        }
+
+        /// A synth holding a tracked engine.
+        fn synth(&self, faults: Vec<Option<Fault>>, rest_after: Duration) -> Synth {
+            Synth::spawn(
+                Box::new(Tracked(self.clone())),
+                self.loader(faults),
+                rest_after,
+            )
+        }
+    }
+
+    const LONG: Duration = Duration::from_secs(600);
+
+    /// One press with the model free to idle for `unload_after`.
+    fn press(synth: &Synth, dir: &TempDir, unload_after: Option<Duration>) -> Outcome {
+        let config = Config {
+            unload_after: unload_after.map_or(UnloadAfter::NEVER, UnloadAfter::from_duration),
+            ..config(&echo_player(dir))
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _stream = Stream::start(text(), config, synth, move |o| tx.send(o).unwrap());
+        outcome(&rx)
+    }
+
+    fn wait_until(what: &str, check: impl Fn() -> bool) {
+        wait_for(what, Duration::from_secs(5), || check().then_some(()));
+    }
+
+    #[test]
+    fn model_unloads_after_the_idle_time_and_the_next_press_loads_it_once() {
+        let dir = TempDir::new("unload");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![], LONG);
+        let wait = Some(Duration::from_millis(50));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("unload", || probe.drops() == 1);
+        assert_eq!(probe.loads(), 0);
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        assert_eq!(probe.loads(), 1);
+        wait_until("second unload", || probe.drops() == 2);
+        assert_eq!(probe.loads(), 1, "an unloaded model is not reloaded idle");
+    }
+
+    #[test]
+    fn model_stays_loaded_when_the_press_sets_no_unload() {
+        let dir = TempDir::new("no-unload");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![], Duration::from_millis(30));
+        assert_eq!(press(&synth, &dir, None), Outcome::Finished);
+        wait_until("rest", || probe.rests() == 1);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!((probe.drops(), probe.loads()), (0, 0));
+    }
+
+    #[test]
+    fn unload_due_before_the_rest_skips_the_rest() {
+        let dir = TempDir::new("unload-first");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![], Duration::from_millis(300));
+        let wait = Some(Duration::from_millis(50));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("unload", || probe.drops() == 1);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(probe.rests(), 0);
+    }
+
+    #[test]
+    fn rest_comes_first_when_it_is_due_before_the_unload() {
+        let dir = TempDir::new("rest-first");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![], Duration::from_millis(30));
+        let wait = Some(Duration::from_millis(300));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("rest", || probe.rests() == 1);
+        assert_eq!(probe.drops(), 0, "rested, not yet unloaded");
+        wait_until("unload", || probe.drops() == 1);
+        assert_eq!(probe.rests(), 1);
+    }
+
+    #[test]
+    fn a_failed_load_fails_that_press_and_the_next_press_loads_again() {
+        let dir = TempDir::new("load-error");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![Some(Fault::Error)], LONG);
+        let wait = Some(Duration::from_millis(30));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("unload", || probe.drops() == 1);
+        assert_eq!(
+            press(&synth, &dir, wait),
+            Outcome::Failed("model missing".into())
+        );
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        assert_eq!(probe.loads(), 2);
+    }
+
+    #[test]
+    fn a_panicking_load_fails_that_press_and_the_synth_thread_lives() {
+        let dir = TempDir::new("load-panic");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![Some(Fault::Panic)], LONG);
+        let wait = Some(Duration::from_millis(30));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("unload", || probe.drops() == 1);
+        assert_eq!(
+            press(&synth, &dir, wait),
+            Outcome::Failed("internal error: loader blew up".into())
+        );
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+    }
+
+    #[test]
+    fn a_stopped_job_does_not_load_the_model() {
+        let dir = TempDir::new("stopped-unloaded");
+        let probe = Probe::default();
+        let synth = probe.synth(vec![], LONG);
+        let wait = Some(Duration::from_millis(30));
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        wait_until("unload", || probe.drops() == 1);
+        let stop = StopToken::default();
+        stop.fire();
+        let (pcm, _played) = std::sync::mpsc::sync_channel(PCM_QUEUE);
+        let utterance = Utterance {
+            text: text(),
+            voice: Config::defaults().voice,
+            speed: Config::defaults().speed,
+            delivery: Delivery::Live,
+        };
+        let skipped = Job {
+            utterance,
+            stop,
+            pcm,
+            unload_after: wait,
+        };
+        synth.jobs.send(skipped).unwrap();
+        // Jobs run in order: once this one finishes, the skipped one has passed.
+        assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
+        assert_eq!(probe.loads(), 1);
     }
 }

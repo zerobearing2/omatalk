@@ -3,6 +3,7 @@
 use super::actor::{Actor, Command, Gen};
 use super::*;
 use crate::protocol::State;
+use crate::speech::LoadError;
 use crate::speech::fake::{Call, RecordingEngine};
 use crate::stream::{Outcome, REST_AFTER};
 use crate::testutil::{TempDir, fake_commands, fake_env, log_lines, wait_for};
@@ -47,7 +48,14 @@ impl Harness {
         let engine = make(dir.path());
         let (commands, inbox) = channel();
         let calls = engine.calls.clone();
-        let actor = Actor::new(Synth::spawn(Box::new(engine), REST_AFTER), commands.clone());
+        let actor = Actor::new(
+            Synth::spawn(
+                Box::new(engine),
+                Box::new(|| Err(LoadError("unexpected load".into()))),
+                REST_AFTER,
+            ),
+            commands.clone(),
+        );
         std::thread::spawn(move || actor.run(inbox));
         let h = Harness {
             config: dir.path().join("config.toml"),

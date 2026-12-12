@@ -29,6 +29,7 @@ use actor::{Actor, Command, Press, SpeakOutcome};
 /// means ready. Returns only on a startup error (printed by the caller, exit 1;
 /// systemd retries).
 pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
+    limit_malloc_arenas();
     abort_on_panic_outside_synth();
     let engine = speech::load_engine(&paths.models, paths.fake_engine).map_err(|e| e.0)?;
     let listener = bind(paths)?;
@@ -37,7 +38,9 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     eprintln!("model warm");
 
     let (commands, inbox) = std::sync::mpsc::channel();
-    let actor = Actor::new(Synth::spawn(engine, REST_AFTER), commands.clone());
+    let (models, fake) = (paths.models.clone(), paths.fake_engine);
+    let load = Box::new(move || speech::load_engine(&models, fake));
+    let actor = Actor::new(Synth::spawn(engine, load, REST_AFTER), commands.clone());
     std::thread::Builder::new()
         .name("omatalk-actor".into())
         .spawn(move || actor.run(inbox))
@@ -77,6 +80,15 @@ fn bind(paths: &Paths) -> Result<UnixListener, String> {
         _ => {}
     }
     UnixListener::bind(socket).map_err(at)
+}
+
+/// One malloc arena, set before any thread starts. With glibc's per-thread
+/// arenas, the memory floor after an unload creeps up about 7 MB per reload
+/// (to ~105 MB), because each load's threads leave their arenas behind. One
+/// arena holds it at ~55 MB, and a long Utterance is no slower.
+fn limit_malloc_arenas() {
+    // SAFETY: mallopt sets a glibc parameter and touches no Rust memory.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 1) };
 }
 
 /// A panicked actor, connection, or playback thread may have left state half
