@@ -304,6 +304,75 @@ fn dispatcher_fetches_the_latest_release_by_default() {
     );
 }
 
+/// `curl -f` exits 18 when a transfer ends early. The old `exec bash -c
+/// "$(curl ...)"` ran the part that arrived and ignored the failure.
+#[test]
+fn dispatcher_runs_nothing_when_the_fetch_fails_partway() {
+    let mut sys = System::new();
+    let latest = "zerobearing2/omatalk/releases/latest/download/install.sh";
+    write(sys.site(latest), "echo first\necho second\n");
+    sys.set("FAKE_CURL_TRUNCATE", "11");
+
+    let result = run(sys.command("bash").arg(public("install.sh")), "");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    assert!(
+        result.stderr.contains("nothing was changed"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(sys.downloads().len(), 1);
+}
+
+#[test]
+fn dispatcher_runs_nothing_when_the_release_has_no_install_sh_or_an_empty_one() {
+    let sys = System::new();
+
+    let result = run(sys.command("bash").arg(public("install.sh")), "");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+
+    let latest = "zerobearing2/omatalk/releases/latest/download/install.sh";
+    write(sys.site(latest), "");
+
+    let result = run(sys.command("bash").arg(public("install.sh")), "");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(result.stderr.contains("is empty"), "{}", result.stderr);
+}
+
+/// `curl | bash` runs whatever arrived, so a dispatcher cut off at any byte
+/// must fetch and run nothing.
+#[test]
+fn every_prefix_of_the_dispatcher_runs_nothing() {
+    let sys = System::new();
+    let latest = "zerobearing2/omatalk/releases/latest/download/install.sh";
+    write(sys.site(latest), "echo ran latest install.sh\n");
+    let script = read(public("install.sh"));
+    let call = script.rfind("main \"$@\"").unwrap();
+    let driver = r#"
+script="$(cat "$1")"
+n=0
+while [ "$n" -lt "$2" ]; do
+  bash -c "${script:0:$n}" < /dev/null > /dev/null 2>&1
+  n=$((n + 1))
+done
+"#;
+
+    let result = run(
+        sys.command("bash")
+            .args(["-c", driver, "driver"])
+            .arg(public("install.sh"))
+            .arg((call + "main".len()).to_string()),
+        "",
+    );
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(sys.downloads(), Vec::<String>::new());
+}
+
 /// The lines of the top-level job `name` in pages.yml, up to the next job.
 fn pages_job(workflow: &str, name: &str) -> Vec<String> {
     let header = format!("  {name}:");
