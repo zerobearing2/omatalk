@@ -29,11 +29,16 @@ Panel {
   }
   function wakeLeadLabel(ms) { return ms === 0 ? "Off" : ms + " ms" }
 
+  readonly property int unloadAfterMax: 60
+  readonly property int unloadAfterDefault: 5
+  function snapUnloadAfter(v) { return Math.max(1, Math.min(unloadAfterMax, Math.round(v))) }
+
   property var voiceOptions: []
   property string voice: ""
   property real speed: 1.0
   property bool pauseMedia: true
   property int wakeLeadMs: 650
+  property int unloadAfterMin: 0
   property string daemonVersion: "unknown"
 
   readonly property string statusLine: {
@@ -115,6 +120,7 @@ Panel {
   ConfigSetter { id: speedSetter; key: "speed" }
   ConfigSetter { id: pauseMediaSetter; key: "pause_media" }
   ConfigSetter { id: wakeLeadSetter; key: "wake_lead_ms" }
+  ConfigSetter { id: unloadAfterSetter; key: "unload_after_min" }
 
   Process {
     id: voicesProc
@@ -148,6 +154,7 @@ Panel {
           if (cfg.speed !== undefined) root.speed = cfg.speed
           if (cfg.pause_media !== undefined) root.pauseMedia = cfg.pause_media
           if (cfg.wake_lead_ms !== undefined) root.wakeLeadMs = cfg.wake_lead_ms
+          if (cfg.unload_after_min !== undefined) root.unloadAfterMin = cfg.unload_after_min
         } catch (e) {
           // Leave the previous values in place on a bad/empty response.
         }
@@ -372,6 +379,72 @@ Panel {
           }
 
           ErrorLine { objectName: "omatalkWakeLeadError"; text: wakeLeadSetter.error }
+
+          PanelSeparator {}
+
+          PanelSectionHeader { text: "MEMORY" }
+
+          Toggle {
+            objectName: "omatalkUnloadToggle"
+            width: parent.width
+            label: "Free memory when idle"
+            description: "Unloads the voice model after a quiet spell. The next speech takes a moment longer to start."
+            foreground: Color.popups.text
+            fontFamily: Style.font.family
+            checked: root.unloadAfterMin > 0
+            onClicked: {
+              root.unloadAfterMin = root.unloadAfterMin > 0 ? 0 : root.unloadAfterDefault
+              unloadAfterSetter.save(root.unloadAfterMin)
+            }
+          }
+
+          Column {
+            objectName: "omatalkUnloadAfterControls"
+            visible: root.unloadAfterMin > 0
+            width: parent.width
+            spacing: Style.space(2)
+
+            Text {
+              width: parent.width
+              text: "Unload after"
+              color: Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+
+            Row {
+              width: parent.width
+              spacing: Style.space(12)
+
+              PanelSlider {
+                id: unloadAfterSlider
+                objectName: "omatalkUnloadAfterSlider"
+                bar: root.bar
+                width: parent.width - unloadAfterLabel.width - Style.space(12)
+                minimum: 1
+                maximum: root.unloadAfterMax
+                step: 1
+                value: root.unloadAfterMin
+                onReleased: function(v) {
+                  root.unloadAfterMin = root.snapUnloadAfter(v)
+                  unloadAfterSetter.save(root.unloadAfterMin)
+                }
+              }
+
+              Text {
+                id: unloadAfterLabel
+                objectName: "omatalkUnloadAfterLabel"
+                text: root.snapUnloadAfter(unloadAfterSlider.liveValue) + " min"
+                color: Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                width: Style.space(64)
+              }
+            }
+          }
+
+          ErrorLine { objectName: "omatalkUnloadAfterError"; text: unloadAfterSetter.error }
 
           Text {
             visible: root.daemonUnavailable

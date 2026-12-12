@@ -5,6 +5,7 @@ import Quickshell.Io
 
 TestCase {
   name: "OmatalkPanel"
+  visible: true
 
   Loader {
     id: loader
@@ -156,6 +157,73 @@ TestCase {
       0, '{"voice":"af_heart","speed":1.0,"pause_media":true,"wake_lead_ms":650}', "")
     compare(findChild(panel, "omatalkPauseMediaToggle").checked, true)
     compare(findChild(panel, "omatalkWakeLeadLabel").text, "650 ms")
+  }
+
+  function test_unload_toggle_on_writes_5_and_shows_the_slider_at_5() {
+    var toggle = findChild(panel, "omatalkUnloadToggle")
+    var controls = findChild(panel, "omatalkUnloadAfterControls")
+    compare(toggle.label, "Free memory when idle")
+    compare(toggle.checked, false)
+    compare(controls.visible, false)
+
+    toggle.clicked()
+    compare(commandLine(findProc("config set unload_after_min")), launcherBin + " config set unload_after_min 5")
+    compare(toggle.checked, true)
+    compare(controls.visible, true)
+    compare(findChild(panel, "omatalkUnloadAfterSlider").value, 5)
+    compare(findChild(panel, "omatalkUnloadAfterLabel").text, "5 min")
+  }
+
+  function test_unload_toggle_off_writes_0_and_hides_the_slider() {
+    var toggle = findChild(panel, "omatalkUnloadToggle")
+    panel.unloadAfterMin = 17
+    toggle.clicked()
+    compare(commandLine(findProc("config set unload_after_min")), launcherBin + " config set unload_after_min 0")
+    compare(toggle.checked, false)
+    compare(findChild(panel, "omatalkUnloadAfterControls").visible, false)
+  }
+
+  function test_a_config_value_of_17_shows_the_toggle_on_at_17() {
+    panel.refresh()
+    findProc("config get --json").complete(0, '{"voice":"af_heart","speed":1.0,"unload_after_min":17}', "")
+    compare(findChild(panel, "omatalkUnloadToggle").checked, true)
+    compare(findChild(panel, "omatalkUnloadAfterControls").visible, true)
+    compare(findChild(panel, "omatalkUnloadAfterSlider").value, 17)
+    compare(findChild(panel, "omatalkUnloadAfterLabel").text, "17 min")
+  }
+
+  function test_a_config_value_of_0_or_none_shows_the_toggle_off() {
+    panel.refresh()
+    findProc("config get --json").complete(0, '{"voice":"af_heart","speed":1.0,"unload_after_min":0}', "")
+    compare(findChild(panel, "omatalkUnloadToggle").checked, false)
+    compare(findChild(panel, "omatalkUnloadAfterControls").visible, false)
+    panel.unloadAfterMin = 9
+    panel.refresh()
+    findProc("config get --json").complete(0, '{"voice":"af_heart","speed":1.0}', "")
+    compare(panel.unloadAfterMin, 9)
+  }
+
+  function test_dragging_the_unload_slider_writes_the_rounded_value() {
+    panel.unloadAfterMin = 5
+    var slider = findChild(panel, "omatalkUnloadAfterSlider")
+    compare(slider.minimum, 1)
+    compare(slider.maximum, 60)
+    compare(slider.step, 1)
+    slider.liveValue = 30.4
+    compare(findChild(panel, "omatalkUnloadAfterLabel").text, "30 min")
+    slider.released(30.4)
+    compare(panel.unloadAfterMin, 30)
+    compare(commandLine(findProc("config set unload_after_min")), launcherBin + " config set unload_after_min 30")
+    slider.released(0.2)
+    compare(panel.unloadAfterMin, 1)
+    slider.released(61)
+    compare(panel.unloadAfterMin, 60)
+  }
+
+  function test_a_failed_unload_save_shows_its_error() {
+    findChild(panel, "omatalkUnloadToggle").clicked()
+    findProc("config set unload_after_min").complete(1, "", "unknown key\n")
+    compare(findChild(panel, "omatalkUnloadAfterError").text, "unknown key")
   }
 
   function test_hero_icon_is_the_injected_glyph() {
