@@ -23,8 +23,8 @@ pub struct G2p {
 
 impl G2p {
     /// Parses the embedded tokenizer rules and tagger (~15 ms together; the
-    /// lexicons need no parsing); dlopens libespeak-ng. Called once, on a
-    /// loader thread.
+    /// lexicons need no parsing); dlopens libespeak-ng. Called once per
+    /// model load, on the caller's thread.
     pub fn load() -> Result<G2p, LoadError> {
         Ok(G2p {
             tokenizer: tokenize::Tokenizer::load()?,

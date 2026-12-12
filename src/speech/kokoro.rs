@@ -37,10 +37,9 @@ pub struct Kokoro {
 }
 
 impl Kokoro {
-    /// Loads the ORT session and the G2P data on parallel threads; the total
-    /// is the session load. The graph optimizer is off: it cost ~100 ms of
-    /// every load and synthesized no faster. Errors name the missing file or
-    /// library.
+    /// Loads the G2P data, then the ORT session. The graph optimizer is off: it
+    /// cost ~100 ms of every load and synthesized no faster. Errors name the
+    /// missing file or library.
     pub fn load(models: &Path) -> Result<Kokoro, LoadError> {
         load_onnxruntime()?;
         let model = models.join(MODEL_FILE);
@@ -48,28 +47,23 @@ impl Kokoro {
         if !archive.is_file() {
             return Err(LoadError(format!("{}: not found", archive.display())));
         }
-        let (session, g2p) = thread::scope(|s| {
-            let g2p = s.spawn(G2p::load);
-            let session = Session::builder()
-                .and_then(|b| {
-                    Ok(b.with_optimization_level(GraphOptimizationLevel::Disable)?
-                        .with_intra_threads(physical_cores(Path::new("/"), &allowed_cpus()))?)
-                })
-                .and_then(|mut b| b.commit_from_file(&model))
-                .map_err(|e| LoadError(format!("{}: {e}", model.display())));
-            let g2p = g2p
-                .join()
-                .unwrap_or_else(|_| Err(LoadError("G2P data failed to load".into())));
-            (session, g2p)
-        });
-        let session = session?;
+        // Serial: a short-lived loader thread rotates glibc arenas, and
+        // `malloc_trim` cannot release their tops, so each reload grew the floor.
+        let g2p = G2p::load()?;
+        let session = Session::builder()
+            .and_then(|b| {
+                Ok(b.with_optimization_level(GraphOptimizationLevel::Disable)?
+                    .with_intra_threads(physical_cores(Path::new("/"), &allowed_cpus()))?)
+            })
+            .and_then(|mut b| b.commit_from_file(&model))
+            .map_err(|e| LoadError(format!("{}: {e}", model.display())))?;
         let input = session.inputs()[0].name().to_owned();
         Ok(Kokoro {
             session,
             input,
             vocab: vocab()?,
             styles: Styles::new(archive),
-            g2p: g2p?,
+            g2p,
         })
     }
 }
