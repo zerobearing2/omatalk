@@ -28,11 +28,15 @@ selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
   `omarchy pkg add omatalk-bin` and execs `omatalk setup`. Setup itself deletes
   the curl-era binary and unit, so either path migrates. `public/install.sh` dispatches to the latest release's copy.
   Retire both at 1.0.
-- `packaging/dev/` is a PKGBUILD and the two alpm hooks with their scripts
-  (`package-remove`, `package-restart`). The recipe in omacom/omarchy-pkgs
-  carries the same hooks. A hook change lands in both. `package-remove` also
-  deletes each user's plugin link, but only a link into `/usr/share/omatalk/`.
-- `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/dev` as
+- `packaging/omatalk-bin/` is a PKGBUILD and the two alpm hooks with their
+  scripts (`package-remove`, `package-restart`). The recipe in
+  omacom/omarchy-pkgs carries the same hooks. A hook change lands in both.
+  `package-remove` also deletes each user's plugin link, but only a link into
+  `/usr/share/omatalk/`. `build_package` in `scripts/lib.sh` stages it and runs
+  `makepkg` for both `scripts/dev-install.sh` and `scripts/release.sh`, on the
+  `makepkg.conf` and stand-in `pacman` in `packaging/build/`, so a package
+  carries no builder's packager or installed-package list.
+- `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/omatalk-bin` as
   `omatalk-bin` at `<newest tag>.r<commits>.g<sha>` and runs
   `sudo pacman -U` on it. On a new machine, run `omatalk setup` afterwards.
   `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup`
@@ -77,8 +81,8 @@ to `origin/<branch>`. An RC is optional: `make release` tags HEAD whether or
 not an RC came first.
 
 The script builds in a temporary worktree. It sets the version, runs
-`cargo test --locked`, `make lint`, and `scripts/build.sh`, commits
-`Release vTAG`, tags the commit, pushes only the tag, and runs
+`cargo test --locked`, `make lint`, and `scripts/build.sh`, then builds the
+`omatalk-bin` package from that binary, commits `Release vTAG`, tags the commit, pushes only the tag, and runs
 `gh release create --verify-tag`. A release commit never goes on a branch.
 
 Keep master's `Cargo.toml` version at `0.0.0-dev`, so a local build never claims
@@ -96,7 +100,7 @@ an RC ships nothing.
 A packaging change does need a PR to omarchy-pkgs: edit
 `pkgbuilds/omatalk-bin/` and bump `pkgrel`, or make the edit in the next
 version's sync PR. That covers the hooks and their scripts, `depends`, and
-the PKGBUILD itself. The copies in `packaging/dev/` never reach OPR on their
+the PKGBUILD itself. The copies in `packaging/omatalk-bin/` never reach OPR on their
 own.
 
 To test an RC, point a local `omatalk-bin` recipe at the RC's tarball, build it
@@ -116,8 +120,12 @@ users' upgrades stay on v0.11.0. Once OPR publishes, promote the release with
 `gh release edit vX.Y.Z --latest && gh workflow run pages.yml`, and delete the
 switch, its test, and the `OMATALK_HOLD_LATEST=0` lines in `tests/release.rs`.
 
-The release assets are the tarball `omatalk-x86_64.tar.gz` with its `.sha256`,
-and the shim `install.sh`. The tarball holds the `omatalk` binary,
+The release assets are the tarball `omatalk-x86_64.tar.gz`, the package
+`omatalk-bin-x86_64.pkg.tar.zst`, a `.sha256` for each, and the shim
+`install.sh`. The release binary builds in an empty target dir with the
+builder's home, cargo, and worktree paths remapped, so neither asset names the
+build machine. The package's pkgver is the version, with an RC's `-rc.N` as
+`rcN`. The tarball holds the `omatalk` binary,
 `omatalk.service`, `LICENSE`, and `omarchy-plugin/zerobearing.omatalk/` with the
 release version stamped into its manifest. The binary dlopens `onnxruntime-cpu` and
 `espeak-ng` only in `omatalk daemon` and `omatalk render`. The package depends
