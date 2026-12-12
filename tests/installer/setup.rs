@@ -154,7 +154,9 @@ fn setup_without_the_package_says_how_to_install_it() {
 
     assert_eq!(result.code, 1);
     assert!(
-        result.stdout.contains("omarchy pkg add omatalk-bin"),
+        result
+            .stdout
+            .contains("curl -fsSL https://omatalk.zerobearing.com/install.sh | bash"),
         "{}",
         result.stdout
     );
