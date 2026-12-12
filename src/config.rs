@@ -320,11 +320,6 @@ impl UnloadAfter {
     fn minutes(self) -> i64 {
         (self.0.as_secs() / 60) as i64
     }
-
-    #[cfg(test)]
-    pub fn from_duration(wait: Duration) -> UnloadAfter {
-        UnloadAfter(wait)
-    }
 }
 
 /// The only lexicon the misaki port carries. Any `lang` string loads as

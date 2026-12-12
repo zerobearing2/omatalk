@@ -8,7 +8,8 @@ use crate::config::Config;
 use crate::media::Media;
 use crate::protocol::State;
 use crate::speech::Text;
-use crate::stream::{Outcome, Stream, Synth};
+use crate::stream::{Outcome, Stream};
+use crate::synth::Synth;
 
 /// Monotonic per Daemon. The actor ignores any report whose Gen is not the
 /// current Stream's.

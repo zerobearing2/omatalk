@@ -3,9 +3,9 @@
 use super::actor::{Actor, Command, Gen};
 use super::*;
 use crate::protocol::State;
-use crate::speech::LoadError;
-use crate::speech::fake::{Call, RecordingEngine};
-use crate::stream::{Outcome, REST_AFTER};
+use crate::speech::fake::{Call, RecordingEngine, never_loads};
+use crate::stream::Outcome;
+use crate::synth::REST_AFTER;
 use crate::testutil::{TempDir, fake_commands, fake_env, log_lines, wait_for};
 use crate::voices::VoiceName;
 use std::collections::BTreeMap;
@@ -49,11 +49,7 @@ impl Harness {
         let (commands, inbox) = channel();
         let calls = engine.calls.clone();
         let actor = Actor::new(
-            Synth::spawn(
-                Box::new(engine),
-                Box::new(|| Err(LoadError("unexpected load".into()))),
-                REST_AFTER,
-            ),
+            Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None),
             commands.clone(),
         );
         std::thread::spawn(move || actor.run(inbox));
