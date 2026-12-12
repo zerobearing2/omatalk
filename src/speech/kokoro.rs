@@ -37,11 +37,10 @@ pub struct Kokoro {
 }
 
 impl Kokoro {
-    /// Loads the ORT session and the G2P data on parallel threads (~280 ms
-    /// and ~20 ms measured); the total is the session load. The graph
-    /// optimizer is off: it cost ~100 ms of every load and synthesized no
-    /// faster. The first run of a new session is not cold, so there is no
-    /// warm-up. Errors name the missing file or library.
+    /// Loads the ORT session and the G2P data on parallel threads; the total
+    /// is the session load. The graph optimizer is off: it cost ~100 ms of
+    /// every load and synthesized no faster. Errors name the missing file or
+    /// library.
     pub fn load(models: &Path) -> Result<Kokoro, LoadError> {
         load_onnxruntime()?;
         let model = models.join(MODEL_FILE);
@@ -150,10 +149,9 @@ fn phonemize<'a>(
 }
 
 /// Loads libonnxruntime before any other `ort` call, which would otherwise
-/// panic on a missing library. It runs once per process and every later call
-/// returns the first outcome, because after a failed `ort::init_from` its
-/// internal OnceLock reads as initialized. Candidates are probed with a plain
-/// dlopen first, so a missing library never reaches `ort::init_from`.
+/// panic on a missing library. After a failed `ort::init_from` its internal
+/// OnceLock reads as initialized, so candidates are probed with a plain dlopen
+/// first and every later call returns the first outcome.
 fn load_onnxruntime() -> Result<(), LoadError> {
     static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
     LOADED
@@ -181,10 +179,8 @@ fn load_onnxruntime() -> Result<(), LoadError> {
         .map_err(LoadError)
 }
 
-/// The intra-op thread count for the session: one per physical core this
-/// process may run on, capped by `available_parallelism` (which also counts
-/// cgroup quotas), and that cap alone when sysfs cannot say. `root` is `/`
-/// outside tests.
+/// One intra-op thread per physical core, capped by `available_parallelism`
+/// (which also counts cgroup quotas).
 ///
 /// Any explicit count also stops ORT pinning each worker to an SMT pair. Pinned
 /// workers ran the first short inference in 142 or 214 ms (bimodal, 8 cores,
@@ -206,7 +202,6 @@ fn physical_cores(root: &Path, cpus: &[usize]) -> usize {
     }
 }
 
-/// The CPUs `sched_getaffinity` allows this thread, or none if it fails.
 fn allowed_cpus() -> Vec<usize> {
     // SAFETY: an all-zero cpu_set_t is the empty set, and the kernel writes at
     // most size_of::<cpu_set_t>() bytes into it.
@@ -418,7 +413,6 @@ mod tests {
         assert!(trim(&[]).is_empty());
     }
 
-    /// A sysfs tree where CPU `i` has `core_cpus_list` `lists[i]`.
     fn sysfs(label: &str, lists: &[&str]) -> TempDir {
         let root = TempDir::new(label);
         for (cpu, list) in lists.iter().enumerate() {
