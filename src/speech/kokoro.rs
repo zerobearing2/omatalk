@@ -1,18 +1,16 @@
 //! Kokoro-82M v1.0 fp32 through `ort` against the system onnxruntime
 //! (`load-dynamic`). Port of the prototype's `Kokoro` + `main` loop.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::num::NonZero;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::thread;
 
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 
 use super::batch::{Batch, Batches, script};
+use super::cpus;
 use super::g2p::G2p;
 use super::{Audio, Delivery, Engine, LoadError, SAMPLE_RATE, SpeechError, StopToken, Utterance};
 use crate::voices::{VOICES_FILE, VoiceName};
@@ -25,6 +23,10 @@ pub const MODEL_FILE: &str = "kokoro-v1.0.onnx";
 const ORT_LIBRARIES: [&str; 2] = ["libonnxruntime.so.1", "libonnxruntime.so"];
 
 const STYLE_WIDTH: usize = 256;
+
+/// The run `rest` makes only to shrink the arena. Its audio is dropped, so any
+/// valid token ids do; no G2P or espeak.
+const REST_TOKENS: [i64; 4] = [50, 83, 54, 156];
 
 pub struct Kokoro {
     session: Session,
@@ -50,12 +52,13 @@ impl Kokoro {
         // Serial: a short-lived loader thread rotates glibc arenas, and
         // `malloc_trim` cannot release their tops, so each reload grew the floor.
         let g2p = G2p::load()?;
+        let threads = cpus::intra_threads();
         let session = Session::builder()
             .and_then(|b| {
-                Ok(b.with_optimization_level(GraphOptimizationLevel::Disable)?
-                    .with_intra_threads(physical_cores(Path::new("/"), &allowed_cpus()))?)
+                b.with_optimization_level(GraphOptimizationLevel::Disable)?
+                    .with_intra_threads(threads)?
+                    .commit_from_file(&model)
             })
-            .and_then(|mut b| b.commit_from_file(&model))
             .map_err(|e| LoadError(format!("{}: {e}", model.display())))?;
         let input = session.inputs()[0].name().to_owned();
         Ok(Kokoro {
@@ -116,13 +119,11 @@ impl Engine for Kokoro {
 
     /// ORT shrinks the arena only at the end of a run that asks for it.
     fn rest(&mut self) {
-        let phonemes = known(&self.vocab, &self.g2p.line("Warm up, Omatalk."));
-        let tokens = tokens(&self.vocab, &phonemes);
         let style = [0.0; STYLE_WIDTH];
         let _ = infer(
             &mut self.session,
             &self.input,
-            &tokens,
+            &REST_TOKENS,
             &style,
             1.0,
             &StopToken::default(),
@@ -171,43 +172,6 @@ fn load_onnxruntime() -> Result<(), LoadError> {
         })
         .clone()
         .map_err(LoadError)
-}
-
-/// One intra-op thread per physical core, capped by `available_parallelism`
-/// (which also counts cgroup quotas).
-///
-/// Any explicit count also stops ORT pinning each worker to an SMT pair. Pinned
-/// workers ran the first short inference in 142 or 214 ms (bimodal, 8 cores,
-/// 16 threads); unpinned, 8 threads ran every one in 137 to 140 ms.
-fn physical_cores(root: &Path, cpus: &[usize]) -> usize {
-    let cap = thread::available_parallelism().map_or(1, NonZero::get);
-    let cores: Option<HashSet<String>> = cpus
-        .iter()
-        .map(|cpu| {
-            let siblings = format!("sys/devices/system/cpu/cpu{cpu}/topology/core_cpus_list");
-            fs::read_to_string(root.join(siblings))
-                .ok()
-                .map(|list| list.trim().to_owned())
-        })
-        .collect();
-    match cores {
-        Some(cores) if !cores.is_empty() => cores.len().min(cap),
-        _ => cap,
-    }
-}
-
-fn allowed_cpus() -> Vec<usize> {
-    // SAFETY: an all-zero cpu_set_t is the empty set, and the kernel writes at
-    // most size_of::<cpu_set_t>() bytes into it.
-    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-    if unsafe { libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) } != 0
-    {
-        return Vec::new();
-    }
-    // SAFETY: every index is below CPU_SETSIZE, the set's capacity.
-    (0..libc::CPU_SETSIZE as usize)
-        .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) })
-        .collect()
 }
 
 fn vocab() -> Result<HashMap<char, i64>, LoadError> {
@@ -363,7 +327,7 @@ mod tests {
     use super::*;
     use crate::config::Speed;
     use crate::speech::batch::PARAGRAPH_MS;
-    use crate::testutil::TempDir;
+    use std::thread;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -405,47 +369,6 @@ mod tests {
     fn trim_keeps_all_of_uniform_silence() {
         assert_eq!(trim(&[0.0; 5000]).len(), 5000);
         assert!(trim(&[]).is_empty());
-    }
-
-    fn sysfs(label: &str, lists: &[&str]) -> TempDir {
-        let root = TempDir::new(label);
-        for (cpu, list) in lists.iter().enumerate() {
-            let topology = root
-                .path()
-                .join(format!("sys/devices/system/cpu/cpu{cpu}/topology"));
-            fs::create_dir_all(&topology).unwrap();
-            fs::write(topology.join("core_cpus_list"), format!("{list}\n")).unwrap();
-        }
-        root
-    }
-
-    fn parallelism() -> usize {
-        thread::available_parallelism().unwrap().get()
-    }
-
-    #[test]
-    fn physical_cores_counts_smt_siblings_once() {
-        let root = sysfs("cores-smt", &["0,2", "1,3", "0,2", "1,3"]);
-        assert_eq!(
-            physical_cores(root.path(), &[0, 1, 2, 3]),
-            2.min(parallelism())
-        );
-        assert_eq!(physical_cores(root.path(), &[0, 2]), 1);
-    }
-
-    #[test]
-    fn physical_cores_without_smt_is_one_per_cpu() {
-        let root = sysfs("cores-nosmt", &["0", "1"]);
-        assert_eq!(physical_cores(root.path(), &[0, 1]), 2.min(parallelism()));
-    }
-
-    #[test]
-    fn physical_cores_falls_back_to_available_parallelism() {
-        let root = TempDir::new("cores-none");
-        assert_eq!(physical_cores(root.path(), &[0, 1]), parallelism());
-        let partial = sysfs("cores-partial", &["0"]);
-        assert_eq!(physical_cores(partial.path(), &[0, 1]), parallelism());
-        assert_eq!(physical_cores(partial.path(), &[]), parallelism());
     }
 
     fn utterance(text: &str) -> Utterance {

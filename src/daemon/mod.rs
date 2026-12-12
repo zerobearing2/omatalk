@@ -32,6 +32,8 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     abort_on_panic_outside_synth();
     let engine = speech::load_engine(&paths.models, paths.fake_engine).map_err(|e| e.0)?;
     let listener = bind(paths)?;
+    // The verify harness waits for this exact text in the daemon log, so the
+    // wording stays even though there is no warm-up.
     eprintln!("model warm");
 
     let (commands, inbox) = std::sync::mpsc::channel();

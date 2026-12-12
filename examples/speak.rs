@@ -57,7 +57,10 @@ fn main() {
     drop(g2p);
     let t = Instant::now();
     let mut kokoro = Kokoro::load(&models).expect("load");
-    eprintln!("Kokoro::load (session ∥ g2p): {:.0} ms", ms(t.elapsed()));
+    eprintln!(
+        "Kokoro::load (g2p, then session): {:.0} ms",
+        ms(t.elapsed())
+    );
 
     let utterance = |text: &str| Utterance {
         text: Text::new(text).expect("non-empty text"),

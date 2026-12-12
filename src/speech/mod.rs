@@ -4,6 +4,7 @@
 //! behind `Engine::speak`.
 
 pub mod batch;
+mod cpus;
 pub mod fake;
 pub mod g2p;
 pub mod kokoro;
