@@ -66,6 +66,7 @@ omatalk config set voice af_bella    # set the voice
 omatalk config set speed 1.25        # set the speed (0.5-2.0)
 omatalk config set pause_media false # keep media playing while it speaks
 omatalk config set wake_lead_ms 650  # Bluetooth and HDMI wake lead (0-2000, 0 is off)
+omatalk config set unload_after_min 5 # free the model after 5 idle minutes (0-60, 0 is off)
 omatalk config voices [--json]       # list voice names
 ```
 
@@ -116,6 +117,7 @@ file again, so changes apply to the next press with no restart.
 | `voice` | `"af_heart"` | Voice for every Utterance. `omatalk config voices` lists the names. |
 | `speed` | `1.0` | Speech rate, 0.5 to 2.0. |
 | `wake_lead_ms` | `650` | Silence before speech on a suspended Bluetooth or HDMI sink, 0 to 2000. 0 turns it off. See [Bluetooth and HDMI audio](#bluetooth-and-hdmi-audio). |
+| `unload_after_min` | `0` | Minutes of silence after which the Daemon unloads the model and gives its memory back, 0 to 60. 0 never unloads. See [Low-memory machines](#low-memory-machines). |
 | `capture_primary` | `["wl-paste", "--primary"]` | Command that prints the selection. |
 | `capture_clipboard` | `["wl-paste"]` | Command that prints the clipboard, used when nothing is selected. |
 | `player` | `["pw-cat", "-p", "--raw", "--format", "s16"]` | Command that plays raw s16le mono from stdin. Omatalk appends `--rate 24000 --channels 1 -`. |

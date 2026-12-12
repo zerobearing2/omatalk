@@ -242,6 +242,7 @@ fn config_get_json_reports_full_effective_config() {
     );
     assert_eq!(cfg["sink_probe"], serde_json::json!(["pactl"]));
     assert_eq!(cfg["wake_lead_ms"], 650);
+    assert_eq!(cfg["unload_after_min"], 0);
 }
 
 #[test]
@@ -422,8 +423,40 @@ fn config_set_wake_lead_rejects_bad_values_with_the_config_wording() {
 }
 
 #[test]
+fn config_set_unload_after_persists_as_an_integer_and_get_reports_it() {
+    for min in [0, 5, 60] {
+        let env = config_environment();
+
+        let result = env.config(&["set", "unload_after_min", &min.to_string()]);
+
+        assert_eq!(result.code, 0, "{min}: {}", result.stderr);
+        assert_eq!(env.written()["unload_after_min"].as_integer(), Some(min));
+        let got = env.config(&["get", "--json"]);
+        let cfg: serde_json::Value = serde_json::from_str(&got.stdout).unwrap();
+        assert_eq!(cfg["unload_after_min"], min);
+    }
+}
+
+#[test]
+fn config_set_unload_after_rejects_bad_values_with_the_config_wording() {
+    for value in ["61", "2.5", "soon", ""] {
+        let env = config_environment();
+
+        let result = env.config(&["set", "unload_after_min", value]);
+
+        assert_eq!(result.code, 1, "{value}");
+        assert_eq!(
+            result.stderr.trim(),
+            format!("{value}: unload_after_min must be an integer between 0 and 60")
+        );
+        assert!(!env.config.exists());
+    }
+}
+
+#[test]
 fn config_set_and_a_bad_config_file_give_the_same_reason() {
     for (key, value, toml) in [
+        ("unload_after_min", "61", "61"),
         ("wake_lead_ms", "2001", "2001"),
         ("wake_lead_ms", "600.0", "600.0"),
         ("pause_media", "yes", "\"yes\""),
@@ -474,9 +507,9 @@ fn config_set_rejects_unsettable_key() {
 
         assert_eq!(result.code, 2, "{key}");
         assert!(
-            result
-                .stderr
-                .contains("[possible values: voice, speed, pause_media, wake_lead_ms]"),
+            result.stderr.contains(
+                "[possible values: voice, speed, pause_media, wake_lead_ms, unload_after_min]"
+            ),
             "{key}: {}",
             result.stderr
         );

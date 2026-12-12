@@ -66,6 +66,8 @@ pub struct Config {
     /// `list sinks short`.
     pub sink_probe: Argv,
     pub wake_lead: WakeLead,
+    /// Idle time after which the Daemon unloads the model.
+    pub unload_after: UnloadAfter,
     /// Pause MPRIS players that are playing when speech starts, and resume
     /// them when it ends.
     pub pause_media: bool,
@@ -89,6 +91,7 @@ impl Config {
             notify: argv(&["notify-send", "Omatalk"]),
             sink_probe: argv(&["pactl"]),
             wake_lead: WakeLead::DEFAULT,
+            unload_after: UnloadAfter::NEVER,
             pause_media: true,
             media_bus: argv(&["busctl", "--user"]),
         }
@@ -129,6 +132,12 @@ impl Config {
                         .as_integer()
                         .and_then(WakeLead::new)
                         .ok_or_else(|| bad(WakeLead::RANGE))?;
+                }
+                "unload_after_min" => {
+                    config.unload_after = item
+                        .as_integer()
+                        .and_then(UnloadAfter::new)
+                        .ok_or_else(|| bad(UnloadAfter::RANGE))?;
                 }
                 "pause_media" => {
                     config.pause_media = item.as_bool().ok_or_else(|| bad("true or false"))?;
@@ -194,6 +203,7 @@ impl Config {
             ("notify", argv(&self.notify)),
             ("sink_probe", argv(&self.sink_probe)),
             ("wake_lead_ms", self.wake_lead.millis().into()),
+            ("unload_after_min", self.unload_after.minutes().into()),
             ("pause_media", self.pause_media.into()),
             ("media_bus", argv(&self.media_bus)),
         ]
@@ -279,6 +289,49 @@ impl WakeLead {
     }
 }
 
+/// Minutes of idle time after which the Daemon unloads the model, 0 to
+/// `UnloadAfter::MAX_MIN` whole minutes. Zero never unloads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnloadAfter(Duration);
+
+impl UnloadAfter {
+    pub const NEVER: UnloadAfter = UnloadAfter(Duration::ZERO);
+    /// The panel's slider ends here; a longer wait is a setting nobody needs.
+    const MAX_MIN: i64 = 60;
+    /// `MAX_MIN` as the error texts spell it.
+    const RANGE: &str = "an integer between 0 and 60";
+
+    /// Accepts whole minutes. Error Display is the exact stderr line.
+    pub fn parse(raw: &str) -> Result<UnloadAfter, SetError> {
+        raw.trim()
+            .parse()
+            .ok()
+            .and_then(UnloadAfter::new)
+            .ok_or_else(|| SetError::UnloadAfter(raw.to_owned()))
+    }
+
+    fn new(min: i64) -> Option<UnloadAfter> {
+        (0..=Self::MAX_MIN)
+            .contains(&min)
+            .then(|| UnloadAfter(Duration::from_secs(min as u64 * 60)))
+    }
+
+    /// `None` when the model never unloads.
+    pub fn get(self) -> Option<Duration> {
+        (!self.0.is_zero()).then_some(self.0)
+    }
+
+    fn minutes(self) -> i64 {
+        (self.0.as_secs() / 60) as i64
+    }
+
+    /// Tests wait milliseconds, not minutes.
+    #[cfg(test)]
+    pub fn from_duration(wait: Duration) -> UnloadAfter {
+        UnloadAfter(wait)
+    }
+}
+
 /// The only lexicon the misaki port carries. Any `lang` string loads as
 /// en-us: a hand-edited `lang = "en-gb"` from v0.5 must not silence every
 /// press, and British text through the US lexicon still reads correctly.
@@ -294,6 +347,7 @@ pub enum SettableKey {
     Speed,
     PauseMedia,
     WakeLeadMs,
+    UnloadAfterMin,
 }
 
 /// One accepted `config set`.
@@ -302,6 +356,7 @@ pub enum Setting {
     Speed(Speed),
     PauseMedia(bool),
     WakeLead(WakeLead),
+    UnloadAfter(UnloadAfter),
 }
 
 impl Setting {
@@ -319,6 +374,7 @@ impl Setting {
                 .map(Setting::PauseMedia)
                 .map_err(|_| SetError::PauseMedia(raw.to_owned())),
             SettableKey::WakeLeadMs => WakeLead::parse(raw).map(Setting::WakeLead),
+            SettableKey::UnloadAfterMin => UnloadAfter::parse(raw).map(Setting::UnloadAfter),
         }
     }
 
@@ -328,6 +384,7 @@ impl Setting {
             Setting::Speed(_) => SettableKey::Speed,
             Setting::PauseMedia(_) => SettableKey::PauseMedia,
             Setting::WakeLead(_) => SettableKey::WakeLeadMs,
+            Setting::UnloadAfter(_) => SettableKey::UnloadAfterMin,
         }
     }
 
@@ -335,7 +392,7 @@ impl Setting {
     /// ordering, keys it did not set) is preserved; a key left at its default
     /// is never written. Creates the file and its parent if missing. Atomic:
     /// temp file + rename, keeping the old file's mode. Speed is always
-    /// written as a float (`1.0`), and the wake lead as an integer.
+    /// written as a float (`1.0`), and the wake lead and unload wait as integers.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         let path = link_target(path)?;
         let mut doc = read_document(&path)?.unwrap_or_default();
@@ -344,6 +401,7 @@ impl Setting {
             Setting::Speed(s) => Value::from(s.as_f64()),
             Setting::PauseMedia(on) => Value::from(*on),
             Setting::WakeLead(lead) => Value::from(lead.millis()),
+            Setting::UnloadAfter(wait) => Value::from(wait.minutes()),
         };
         let key = self.key().to_possible_value().expect("no skipped keys");
         let key = key.get_name();
@@ -405,6 +463,7 @@ pub enum SetError {
     SpeedNotNumber(String),
     SpeedOutOfRange(String),
     WakeLead(String),
+    UnloadAfter(String),
     PauseMedia(String),
 }
 
@@ -415,6 +474,9 @@ impl fmt::Display for SetError {
             SetError::SpeedNotNumber(r) => write!(f, "{r}: speed must be a number"),
             SetError::SpeedOutOfRange(r) => write!(f, "{r}: speed must be {}", Speed::RANGE),
             SetError::WakeLead(r) => write!(f, "{r}: wake_lead_ms must be {}", WakeLead::RANGE),
+            SetError::UnloadAfter(r) => {
+                write!(f, "{r}: unload_after_min must be {}", UnloadAfter::RANGE)
+            }
             SetError::PauseMedia(r) => write!(f, "{r}: pause_media must be true or false"),
         }
     }
@@ -556,6 +618,40 @@ mod tests {
     }
 
     #[test]
+    fn unload_after_defaults_to_never_and_loads_whole_minutes() {
+        let dir = TempDir::new("config-unload");
+        let path = dir.path().join("config.toml");
+        assert_eq!(Config::defaults().unload_after.get(), None);
+        assert_eq!(Config::load(&path).unwrap().unload_after.get(), None);
+        for (min, want) in [(0, None), (1, Some(60)), (60, Some(3600))] {
+            fs::write(&path, format!("unload_after_min = {min}\n")).unwrap();
+            let config = Config::load(&path).unwrap();
+            assert_eq!(config.unload_after.get(), want.map(Duration::from_secs));
+        }
+    }
+
+    #[test]
+    fn set_unload_after_writes_an_integer_and_rejects_out_of_range() {
+        let dir = TempDir::new("config-unload-set");
+        let path = dir.path().join("config.toml");
+        Setting::parse(dir.path(), SettableKey::UnloadAfterMin, " 5 ")
+            .unwrap()
+            .write(&path)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "unload_after_min = 5\n");
+        for raw in ["61", "-1", "2.5", "soon"] {
+            let err = Setting::parse(dir.path(), SettableKey::UnloadAfterMin, raw)
+                .err()
+                .unwrap();
+            assert_eq!(
+                err.to_string(),
+                format!("{raw}: unload_after_min must be an integer between 0 and 60")
+            );
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "unload_after_min = 5\n");
+    }
+
+    #[test]
     fn load_reads_any_lang_as_en_us() {
         let dir = TempDir::new("config-lang");
         let path = dir.path().join("config.toml");
@@ -594,6 +690,14 @@ mod tests {
                 "config.toml: pause_media must be true or false",
             ),
             (
+                "unload_after_min = 61\n",
+                "config.toml: unload_after_min must be an integer between 0 and 60",
+            ),
+            (
+                "unload_after_min = 1.5\n",
+                "config.toml: unload_after_min must be an integer between 0 and 60",
+            ),
+            (
                 "wake_lead_ms = 600.0\n",
                 "config.toml: wake_lead_ms must be an integer between 0 and 2000",
             ),
@@ -611,7 +715,7 @@ mod tests {
     fn json_is_one_sorted_line_with_numeric_speed() {
         assert_eq!(
             Config::defaults().to_json(),
-            r#"{"capture_clipboard":["wl-paste"],"capture_primary":["wl-paste","--primary"],"lang":"en-us","media_bus":["busctl","--user"],"notify":["notify-send","Omatalk"],"pause_media":true,"player":["pw-cat","-p","--raw","--format","s16"],"sink_probe":["pactl"],"speed":1.0,"voice":"af_heart","wake_lead_ms":650}"#
+            r#"{"capture_clipboard":["wl-paste"],"capture_primary":["wl-paste","--primary"],"lang":"en-us","media_bus":["busctl","--user"],"notify":["notify-send","Omatalk"],"pause_media":true,"player":["pw-cat","-p","--raw","--format","s16"],"sink_probe":["pactl"],"speed":1.0,"unload_after_min":0,"voice":"af_heart","wake_lead_ms":650}"#
         );
     }
 }
