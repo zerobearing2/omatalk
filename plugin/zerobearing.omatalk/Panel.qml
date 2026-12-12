@@ -29,16 +29,19 @@ Panel {
   }
   function wakeLeadLabel(ms) { return ms === 0 ? "Off" : ms + " ms" }
 
+  readonly property int unloadAfterLowest: 1
   readonly property int unloadAfterMax: 60
   readonly property int unloadAfterDefault: 5
-  function snapUnloadAfter(v) { return Math.max(1, Math.min(unloadAfterMax, Math.round(v))) }
+  function snapUnloadAfter(v) {
+    return Math.max(unloadAfterLowest, Math.min(unloadAfterMax, Math.round(v)))
+  }
 
   property var voiceOptions: []
   property string voice: ""
   property real speed: 1.0
   property bool pauseMedia: true
   property int wakeLeadMs: 650
-  property int unloadAfterMin: 0
+  property int unloadAfterMinutes: 0
   property string daemonVersion: "unknown"
 
   readonly property string statusLine: {
@@ -116,6 +119,80 @@ Panel {
     font.pixelSize: Style.font.bodySmall
   }
 
+  // A title with an optional help line under it. `helpName` is the help
+  // text's objectName.
+  component SettingHeading: Column {
+    property string title
+    property string help
+    property string helpName
+    width: parent.width
+    spacing: Style.space(2)
+
+    Text {
+      width: parent.width
+      text: parent.title
+      color: Commons.Color.popups.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.subtitle
+      font.bold: true
+    }
+
+    Text {
+      objectName: parent.helpName
+      visible: parent.help !== ""
+      width: parent.width
+      wrapMode: Text.WordWrap
+      text: parent.help
+      color: Qt.darker(Commons.Color.popups.text, 1.5)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  // A slider with its live label to the right. `format` turns the slider's
+  // live value into the label text; `released` carries the raw value and the
+  // caller snaps and saves it.
+  component SettingSlider: Row {
+    id: row
+    property string sliderName
+    property string labelName
+    property real labelWidth: Style.space(64)
+    property real minimum: 0
+    property real maximum: 1
+    property real step: 0.1
+    property real value: 0
+    property int tickCount: 0
+    property var format: function(v) { return String(v) }
+    signal released(real v)
+
+    width: parent.width
+    spacing: Style.space(12)
+
+    PanelSlider {
+      id: slider
+      objectName: row.sliderName
+      bar: root.bar
+      width: row.width - label.width - row.spacing
+      minimum: row.minimum
+      maximum: row.maximum
+      step: row.step
+      value: row.value
+      tickCount: row.tickCount
+      tickColor: Commons.Color.popups.background
+      onReleased: function(v) { row.released(v) }
+    }
+
+    Text {
+      id: label
+      objectName: row.labelName
+      text: row.format(slider.liveValue)
+      color: Commons.Color.popups.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+      width: row.labelWidth
+    }
+  }
+
   ConfigSetter { id: voiceSetter; key: "voice" }
   ConfigSetter { id: speedSetter; key: "speed" }
   ConfigSetter { id: pauseMediaSetter; key: "pause_media" }
@@ -154,7 +231,7 @@ Panel {
           if (cfg.speed !== undefined) root.speed = cfg.speed
           if (cfg.pause_media !== undefined) root.pauseMedia = cfg.pause_media
           if (cfg.wake_lead_ms !== undefined) root.wakeLeadMs = cfg.wake_lead_ms
-          if (cfg.unload_after_min !== undefined) root.unloadAfterMin = cfg.unload_after_min
+          if (cfg.unload_after_min !== undefined) root.unloadAfterMinutes = cfg.unload_after_min
         } catch (e) {
           // Leave the previous values in place on a bad/empty response.
         }
@@ -269,34 +346,18 @@ Panel {
 
           PanelSectionHeader { text: "SPEED" }
 
-          Row {
-            width: parent.width
-            spacing: Style.space(12)
-
-            PanelSlider {
-              id: speedSlider
-              objectName: "omatalkSpeedSlider"
-              bar: root.bar
-              width: parent.width - speedLabel.width - Style.space(12)
-              minimum: 0.5
-              maximum: 2.0
-              step: 0.1
-              value: root.speed
-              tickCount: 16
-              tickColor: Commons.Color.popups.background
-              onReleased: function(v) {
-                root.speed = root.snapSpeed(v)
-                speedSetter.save(root.speed)
-              }
-            }
-
-            Text {
-              id: speedLabel
-              text: root.snapSpeed(speedSlider.liveValue).toFixed(1) + "x"
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              width: Style.space(48)
+          SettingSlider {
+            sliderName: "omatalkSpeedSlider"
+            labelWidth: Style.space(48)
+            minimum: 0.5
+            maximum: 2.0
+            step: 0.1
+            value: root.speed
+            tickCount: 16
+            format: function(v) { return root.snapSpeed(v).toFixed(1) + "x" }
+            onReleased: function(v) {
+              root.speed = root.snapSpeed(v)
+              speedSetter.save(root.speed)
             }
           }
 
@@ -322,59 +383,24 @@ Panel {
 
           ErrorLine { objectName: "omatalkPauseMediaError"; text: pauseMediaSetter.error }
 
-          Column {
-            width: parent.width
-            spacing: Style.space(2)
-
-            Text {
-              width: parent.width
-              text: "Bluetooth and HDMI wake"
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.subtitle
-              font.bold: true
-            }
-
-            Text {
-              objectName: "omatalkWakeLeadHelp"
-              width: parent.width
-              wrapMode: Text.WordWrap
-              text: "Silence before speech so headphones don't clip the first word."
-              color: Qt.darker(Commons.Color.popups.text, 1.5)
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-            }
+          SettingHeading {
+            title: "Bluetooth and HDMI wake"
+            help: "Silence before speech so headphones don't clip the first word."
+            helpName: "omatalkWakeLeadHelp"
           }
 
-          Row {
-            width: parent.width
-            spacing: Style.space(12)
-
-            PanelSlider {
-              id: wakeLeadSlider
-              objectName: "omatalkWakeLeadSlider"
-              bar: root.bar
-              width: parent.width - wakeLeadLabelText.width - Style.space(12)
-              minimum: 0
-              maximum: root.wakeLeadMax
-              step: root.wakeLeadStep
-              value: root.wakeLeadMs
-              tickCount: 5
-              tickColor: Commons.Color.popups.background
-              onReleased: function(v) {
-                root.wakeLeadMs = root.snapWakeLead(v)
-                wakeLeadSetter.save(root.wakeLeadMs)
-              }
-            }
-
-            Text {
-              id: wakeLeadLabelText
-              objectName: "omatalkWakeLeadLabel"
-              text: root.wakeLeadLabel(root.snapWakeLead(wakeLeadSlider.liveValue))
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              width: Style.space(64)
+          SettingSlider {
+            sliderName: "omatalkWakeLeadSlider"
+            labelName: "omatalkWakeLeadLabel"
+            minimum: 0
+            maximum: root.wakeLeadMax
+            step: root.wakeLeadStep
+            value: root.wakeLeadMs
+            tickCount: 5
+            format: function(v) { return root.wakeLeadLabel(root.snapWakeLead(v)) }
+            onReleased: function(v) {
+              root.wakeLeadMs = root.snapWakeLead(v)
+              wakeLeadSetter.save(root.wakeLeadMs)
             }
           }
 
@@ -389,57 +415,34 @@ Panel {
             width: parent.width
             label: "Free memory when idle"
             description: "Unloads the voice model after a quiet spell. The next speech takes a moment longer to start."
-            foreground: Color.popups.text
+            foreground: Commons.Color.popups.text
             fontFamily: Style.font.family
-            checked: root.unloadAfterMin > 0
+            checked: root.unloadAfterMinutes > 0
             onClicked: {
-              root.unloadAfterMin = root.unloadAfterMin > 0 ? 0 : root.unloadAfterDefault
-              unloadAfterSetter.save(root.unloadAfterMin)
+              root.unloadAfterMinutes = root.unloadAfterMinutes > 0 ? 0 : root.unloadAfterDefault
+              unloadAfterSetter.save(root.unloadAfterMinutes)
             }
           }
 
           Column {
             objectName: "omatalkUnloadAfterControls"
-            visible: root.unloadAfterMin > 0
+            visible: root.unloadAfterMinutes > 0
             width: parent.width
             spacing: Style.space(2)
 
-            Text {
-              width: parent.width
-              text: "Unload after"
-              color: Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.subtitle
-              font.bold: true
-            }
+            SettingHeading { title: "Unload after" }
 
-            Row {
-              width: parent.width
-              spacing: Style.space(12)
-
-              PanelSlider {
-                id: unloadAfterSlider
-                objectName: "omatalkUnloadAfterSlider"
-                bar: root.bar
-                width: parent.width - unloadAfterLabel.width - Style.space(12)
-                minimum: 1
-                maximum: root.unloadAfterMax
-                step: 1
-                value: root.unloadAfterMin
-                onReleased: function(v) {
-                  root.unloadAfterMin = root.snapUnloadAfter(v)
-                  unloadAfterSetter.save(root.unloadAfterMin)
-                }
-              }
-
-              Text {
-                id: unloadAfterLabel
-                objectName: "omatalkUnloadAfterLabel"
-                text: root.snapUnloadAfter(unloadAfterSlider.liveValue) + " min"
-                color: Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                width: Style.space(64)
+            SettingSlider {
+              sliderName: "omatalkUnloadAfterSlider"
+              labelName: "omatalkUnloadAfterLabel"
+              minimum: root.unloadAfterLowest
+              maximum: root.unloadAfterMax
+              step: 1
+              value: root.unloadAfterMinutes
+              format: function(v) { return root.snapUnloadAfter(v) + " min" }
+              onReleased: function(v) {
+                root.unloadAfterMinutes = root.snapUnloadAfter(v)
+                unloadAfterSetter.save(root.unloadAfterMinutes)
               }
             }
           }
