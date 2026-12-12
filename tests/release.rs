@@ -448,6 +448,125 @@ fn a_failing_makepkg_stops_the_release_before_it_tags() {
     fx.assert_no_worktree_left();
 }
 
+/// makepkg restores PACKAGER, PKGEXT and the like from the environment over
+/// the repo's config, so the build must not pass the builder's through.
+#[test]
+fn a_builders_makepkg_variables_do_not_reach_the_package_build() {
+    let fx = Fixture::new();
+
+    let mut cmd = fx.script("rc", "0.10.0");
+    cmd.env("PACKAGER", "leak").env("PKGEXT", ".pkg.tar");
+    let result = run(&mut cmd, "");
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(fx.calls("makepkg").len(), 1);
+    assert_eq!(
+        assets(&fx, "v0.10.0-rc.1"),
+        [
+            "install.sh",
+            "omatalk-bin-x86_64.pkg.tar.zst",
+            "omatalk-bin-x86_64.pkg.tar.zst.sha256",
+            "omatalk-x86_64.tar.gz",
+            "omatalk-x86_64.tar.gz.sha256",
+        ]
+    );
+}
+
+/// Cargo reads CARGO_ENCODED_RUSTFLAGS before RUSTFLAGS, so it would drop the
+/// remaps.
+#[test]
+fn the_release_build_ignores_the_builders_encoded_rustflags() {
+    let fx = Fixture::new();
+
+    let mut cmd = fx.script("rc", "0.10.0");
+    cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Cleak");
+    let result = run(&mut cmd, "");
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let encoded: Vec<String> = fx
+        .sys
+        .commands()
+        .into_iter()
+        .filter(|line| line.starts_with("build-encoded "))
+        .collect();
+    assert_eq!(encoded, ["build-encoded CARGO_ENCODED_RUSTFLAGS="]);
+}
+
+/// build_package runs inside an `if`, where errexit is off, so each step
+/// checks itself.
+#[test]
+fn a_package_input_that_is_missing_stops_the_build_with_its_name() {
+    let fx = Fixture::new();
+    let script = "source scripts/lib.sh\n\
+                  if build_package \"$PWD\" \"$1\" 0.10.0 \"$2/out\" 1; then\n\
+                    echo built\n\
+                  fi\n";
+    let out = fx.sys.path("tmp");
+    let build = |binary: &Path| {
+        let mut cmd = fx.sys.command("bash");
+        cmd.arg("-c")
+            .arg(script)
+            .arg("bash")
+            .arg(binary)
+            .arg(&out)
+            .current_dir(&fx.work);
+        run(&mut cmd, "")
+    };
+
+    let result = build(&fx.sys.path("no-such-binary"));
+    assert_eq!(result.stdout, "", "{}", result.stderr);
+    assert!(
+        result.stderr.contains("missing binary"),
+        "{}",
+        result.stderr
+    );
+
+    let binary = fx.sys.path("omatalk");
+    write(&binary, "binary\n");
+    std::fs::remove_dir_all(fx.work.join("packaging/omatalk-bin")).unwrap();
+    let result = build(&binary);
+    assert_eq!(result.stdout, "", "{}", result.stderr);
+    assert!(
+        result.stderr.contains("could not stage the recipe"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fx.calls("makepkg"), Vec::<String>::new());
+    assert_eq!(names(&out), ["out"]);
+}
+
+/// The same failure inside a release stops it before the tag.
+#[test]
+fn a_package_input_missing_from_the_release_stops_it_before_it_tags() {
+    let fx = Fixture::new();
+    fx.work_git(&["rm", "--quiet", "-r", "packaging/omatalk-bin"]);
+    fx.work_git(&["commit", "--quiet", "-m", "Drop the recipe"]);
+    fx.work_git(&["push", "--quiet", "origin", "master"]);
+    let before = fx.observe();
+
+    let result = fx.release("rc", "0.10.0");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result.stderr.contains("could not stage the recipe"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result
+            .stderr
+            .contains("could not build the package; nothing was pushed"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fx.calls("makepkg"), Vec::<String>::new());
+    assert_eq!(fx.origin_tags(), Vec::<String>::new());
+    assert_eq!(fx.work_git(&["tag", "--list"]), "");
+    assert_eq!(fx.release_creates(), Vec::<String>::new());
+    assert_eq!(fx.observe(), before);
+    fx.assert_no_worktree_left();
+}
+
 #[test]
 fn rc_numbers_count_up_per_version() {
     let fx = Fixture::new();

@@ -242,12 +242,15 @@ cargo test --locked
 make lint
 
 # The release binary builds in an empty target dir, so nothing compiled
-# elsewhere, under other paths, is linked in.
+# elsewhere, under other paths, is linked in. CARGO_ENCODED_RUSTFLAGS beats
+# RUSTFLAGS, so a builder's own value would drop the remaps.
 release_target="$work_parent/target"
-CARGO_TARGET_DIR="$release_target" RUSTFLAGS="$(remap_flags)" scripts/build.sh
+env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="$release_target" \
+  RUSTFLAGS="$(remap_flags)" scripts/build.sh
 
 # The package's pkgver has no hyphen: 0.10.0-rc.1 is 0.10.0rc1, which sorts
-# below 0.10.0.
+# below 0.10.0. The package's plugin manifest carries that form, X.Y.ZrcN, and
+# the tarball's carries X.Y.Z-rc.N.
 pkgver="${release_version/-rc./rc}"
 commit_epoch="$(git log -1 --format=%ct "$head")"
 if ! build_package "$work" "$release_target/release/omatalk" "$pkgver" \

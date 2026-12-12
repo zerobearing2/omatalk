@@ -2,13 +2,20 @@
 # Checks the recipe's inputs are staged in the current directory, then writes
 # a text "package" to $PKGDEST that records what went in: the pkgver, the
 # SOURCE_DATE_EPOCH, the binary, and the plugin manifest's version line.
-# FAKE_MAKEPKG_FAIL=1 makes it exit 1.
+# FAKE_MAKEPKG_FAIL=1 makes it exit 1. It also fails when the environment
+# sets a variable the real makepkg would restore over the config.
 set -eu
 printf 'makepkg %s\n' "$*" >> "$FAKE_LOG"
 if [ "${FAKE_MAKEPKG_FAIL:-}" = 1 ]; then
   echo "==> ERROR: fake makepkg failure" >&2
   exit 1
 fi
+for name in PACKAGER PKGEXT SRCEXT CARCH BUILDDIR SRCDEST SRCPKGDEST LOGDEST GPGKEY; do
+  if [ -n "$(printenv "$name" || true)" ]; then
+    echo "makepkg: $name leaked in from the environment" >&2
+    exit 1
+  fi
+done
 config=""
 while [ $# -gt 0 ]; do
   case "$1" in
