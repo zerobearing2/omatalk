@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
+use std::sync::{Arc, OnceLock};
 
+use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 
 use super::batch::{Batch, Batches, script};
+use super::cpus;
 use super::g2p::G2p;
 use super::{Audio, Delivery, Engine, LoadError, SAMPLE_RATE, SpeechError, StopToken, Utterance};
 use crate::voices::{VOICES_FILE, VoiceName};
@@ -23,6 +24,10 @@ const ORT_LIBRARIES: [&str; 2] = ["libonnxruntime.so.1", "libonnxruntime.so"];
 
 const STYLE_WIDTH: usize = 256;
 
+/// The run `rest` makes only to shrink the arena. Its audio is dropped, so any
+/// valid token ids do; no G2P or espeak.
+const REST_TOKENS: [i64; 4] = [50, 83, 54, 156];
+
 pub struct Kokoro {
     session: Session,
     /// The graph's token input name (`tokens` or `input_ids` by export).
@@ -34,8 +39,8 @@ pub struct Kokoro {
 }
 
 impl Kokoro {
-    /// Loads the ORT session and the G2P data on parallel threads (~400 ms
-    /// and ~20 ms measured); the total is the session load. Errors name the
+    /// Loads the G2P data, then the ORT session. The graph optimizer is off: it
+    /// cost ~100 ms of every load and synthesized no faster. Errors name the
     /// missing file or library.
     pub fn load(models: &Path) -> Result<Kokoro, LoadError> {
         load_onnxruntime()?;
@@ -44,46 +49,25 @@ impl Kokoro {
         if !archive.is_file() {
             return Err(LoadError(format!("{}: not found", archive.display())));
         }
-        let (session, g2p) = thread::scope(|s| {
-            let g2p = s.spawn(G2p::load);
-            let session = Session::builder()
-                .and_then(|mut b| b.commit_from_file(&model))
-                .map_err(|e| LoadError(format!("{}: {e}", model.display())));
-            let g2p = g2p
-                .join()
-                .unwrap_or_else(|_| Err(LoadError("G2P data failed to load".into())));
-            (session, g2p)
-        });
-        let session = session?;
+        // Serial: a short-lived loader thread rotates glibc arenas, and
+        // `malloc_trim` cannot release their tops, so each reload grew the floor.
+        let g2p = G2p::load()?;
+        let threads = cpus::intra_threads();
+        let session = Session::builder()
+            .and_then(|b| {
+                b.with_optimization_level(GraphOptimizationLevel::Disable)?
+                    .with_intra_threads(threads)?
+                    .commit_from_file(&model)
+            })
+            .map_err(|e| LoadError(format!("{}: {e}", model.display())))?;
         let input = session.inputs()[0].name().to_owned();
         Ok(Kokoro {
             session,
             input,
             vocab: vocab()?,
             styles: Styles::new(archive),
-            g2p: g2p?,
+            g2p,
         })
-    }
-
-    /// One throwaway pass through G2P (normalize, tagger, lexicon, espeak for
-    /// the unknown "Omatalk") and ORT, so the first real press is not cold.
-    pub fn warm(&mut self) {
-        self.tiny_run(Arena::Keep);
-    }
-
-    fn tiny_run(&mut self, arena: Arena) {
-        let phonemes = known(&self.vocab, &self.g2p.line("Warm up, Omatalk."));
-        let tokens = tokens(&self.vocab, &phonemes);
-        let style = [0.0; STYLE_WIDTH];
-        let _ = infer(
-            &mut self.session,
-            &self.input,
-            &tokens,
-            &style,
-            1.0,
-            &StopToken::default(),
-            arena,
-        );
     }
 }
 
@@ -135,7 +119,16 @@ impl Engine for Kokoro {
 
     /// ORT shrinks the arena only at the end of a run that asks for it.
     fn rest(&mut self) {
-        self.tiny_run(Arena::Shrink);
+        let style = [0.0; STYLE_WIDTH];
+        let _ = infer(
+            &mut self.session,
+            &self.input,
+            &REST_TOKENS,
+            &style,
+            1.0,
+            &StopToken::default(),
+            Arena::Shrink,
+        );
     }
 }
 
@@ -151,28 +144,34 @@ fn phonemize<'a>(
 }
 
 /// Loads libonnxruntime before any other `ort` call, which would otherwise
-/// panic on a missing library. `ort::init_from` must run at most once: after
-/// a failure its internal OnceLock reads as initialized, so candidates are
-/// probed with a plain dlopen first.
+/// panic on a missing library. After a failed `ort::init_from` its internal
+/// OnceLock reads as initialized, so candidates are probed with a plain dlopen
+/// first and every later call returns the first outcome.
 fn load_onnxruntime() -> Result<(), LoadError> {
-    let candidates: Vec<String> = match std::env::var("ORT_DYLIB_PATH") {
-        Ok(path) if !path.is_empty() => vec![path],
-        _ => ORT_LIBRARIES.map(String::from).to_vec(),
-    };
-    // SAFETY: loading libonnxruntime runs no initializers with preconditions.
-    let found = candidates
-        .iter()
-        .find(|path| unsafe { libloading::Library::new(path.as_str()) }.is_ok());
-    let Some(path) = found else {
-        return Err(LoadError(format!(
-            "onnxruntime: none of {} loads",
-            candidates.join(", ")
-        )));
-    };
-    ort::init_from(path)
-        .map_err(|e| LoadError(format!("onnxruntime: {e}")))?
-        .commit();
-    Ok(())
+    static LOADED: OnceLock<Result<(), String>> = OnceLock::new();
+    LOADED
+        .get_or_init(|| {
+            let candidates: Vec<String> = match std::env::var("ORT_DYLIB_PATH") {
+                Ok(path) if !path.is_empty() => vec![path],
+                _ => ORT_LIBRARIES.map(String::from).to_vec(),
+            };
+            // SAFETY: loading libonnxruntime runs no initializers with preconditions.
+            let found = candidates
+                .iter()
+                .find(|path| unsafe { libloading::Library::new(path.as_str()) }.is_ok());
+            let Some(path) = found else {
+                return Err(format!(
+                    "onnxruntime: none of {} loads",
+                    candidates.join(", ")
+                ));
+            };
+            ort::init_from(path)
+                .map_err(|e| format!("onnxruntime: {e}"))?
+                .commit();
+            Ok(())
+        })
+        .clone()
+        .map_err(LoadError)
 }
 
 fn vocab() -> Result<HashMap<char, i64>, LoadError> {
@@ -328,6 +327,7 @@ mod tests {
     use super::*;
     use crate::config::Speed;
     use crate::speech::batch::PARAGRAPH_MS;
+    use std::thread;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -418,7 +418,6 @@ mod tests {
     fn real_model_speaks_and_stops() {
         let models = std::env::var("OMATALK_MODELS").expect("set OMATALK_MODELS");
         let mut kokoro = Kokoro::load(Path::new(&models)).expect("load");
-        kokoro.warm();
 
         let u = utterance(
             "Hello from Rust. This sentence is long enough to need a second batch, or so we hope.",

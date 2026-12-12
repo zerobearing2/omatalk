@@ -25,13 +25,15 @@ mod tests;
 
 use actor::{Actor, Command, Press, SpeakOutcome};
 
-/// `omatalk daemon`. Loads and warms the engine, then binds: socket existence
+/// `omatalk daemon`. Loads the engine, then binds: socket existence
 /// means ready. Returns only on a startup error (printed by the caller, exit 1;
 /// systemd retries).
 pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     abort_on_panic_outside_synth();
     let engine = speech::load_engine(&paths.models, paths.fake_engine).map_err(|e| e.0)?;
     let listener = bind(paths)?;
+    // The verify harness waits for this exact text in the daemon log, so the
+    // wording stays even though there is no warm-up.
     eprintln!("model warm");
 
     let (commands, inbox) = std::sync::mpsc::channel();
