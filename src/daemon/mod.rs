@@ -38,8 +38,13 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     // wording stays even though there is no warm-up.
     eprintln!("model warm");
 
+    // Times the first unload, so a Daemon that never speaks still unloads.
+    // A bad config.toml leaves the model loaded; each press reports it.
+    let unload_after = Config::load(&paths.config)
+        .ok()
+        .and_then(|c| c.unload_after.get());
     let (commands, inbox) = std::sync::mpsc::channel();
-    let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, None);
+    let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, unload_after);
     let actor = Actor::new(synth, commands.clone());
     std::thread::Builder::new()
         .name("omatalk-actor".into())

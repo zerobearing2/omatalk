@@ -46,15 +46,15 @@ _Avoid_: cancel (for stop, which implies speech ends without a new Utterance)
 The always-running local process that holds the TTS model warm (until an
 Unload), receives
 Utterance requests, and plays audio. Starts at login and reads the config file
-at each Utterance start.
+at start and at each Utterance start.
 _Avoid_: server, service (the systemd unit wraps the Daemon but is not the term)
 
 **Unload**:
 The Daemon drops the TTS model after `unload_after_min` minutes with no
 Utterance, so the machine gets its memory back. The next press loads it again
 before the first audio. The Daemon still reports `idle` and still answers
-`status` while unloaded. The wait comes from the last press's config, and 0
-never unloads.
+`status` while unloaded. The wait comes from the last press's config, or
+before the first press from the config at Daemon start, and 0 never unloads.
 _Avoid_: sleep, suspend
 
 **Delivery**:
