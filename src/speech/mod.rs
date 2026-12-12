@@ -98,9 +98,7 @@ pub fn load_engine(models: &Path, fake: bool) -> Result<Box<dyn Engine>, LoadErr
     if fake {
         return Ok(Box::new(fake::FakeEngine));
     }
-    let mut engine = kokoro::Kokoro::load(models)?;
-    engine.warm();
-    Ok(Box::new(engine))
+    Ok(Box::new(kokoro::Kokoro::load(models)?))
 }
 
 /// Cancellation for one Utterance, shared by the actor (fires), the synth

@@ -1,4 +1,4 @@
-//! The Kokoro engine lever: load, warm, speak, and time it, without the Daemon.
+//! The Kokoro engine lever: load, speak, and time it, without the Daemon.
 //!
 //!   OMATALK_MODELS=<dir> cargo run --release --example speak -- [flags] "text"   (or text on stdin)
 //!
@@ -58,9 +58,6 @@ fn main() {
     let t = Instant::now();
     let mut kokoro = Kokoro::load(&models).expect("load");
     eprintln!("Kokoro::load (session ∥ g2p): {:.0} ms", ms(t.elapsed()));
-    let t = Instant::now();
-    kokoro.warm();
-    eprintln!("warm: {:.0} ms", ms(t.elapsed()));
 
     let utterance = |text: &str| Utterance {
         text: Text::new(text).expect("non-empty text"),

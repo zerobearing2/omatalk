@@ -25,7 +25,7 @@ mod tests;
 
 use actor::{Actor, Command, Press, SpeakOutcome};
 
-/// `omatalk daemon`. Loads and warms the engine, then binds: socket existence
+/// `omatalk daemon`. Loads the engine, then binds: socket existence
 /// means ready. Returns only on a startup error (printed by the caller, exit 1;
 /// systemd retries).
 pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
