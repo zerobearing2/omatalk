@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # vm-needs: models
 # bad-hash: an install.sh whose stamped PKG_SHA256 has one digit changed stops
-# before pacman, exits non-zero, and never runs setup.
+# before pacman, exits non-zero, says the package's hash is not the pinned one,
+# and never runs setup.
 #
 # Needs P2's install.sh. Env: GUEST_INSTALL_URL, OMATALK_DOWNLOAD_BASE (see
 # fresh).
@@ -12,32 +13,53 @@ seed_models
 
 step "corrupt the stamped hash"
 script="$(curl -fsSL "$GUEST_INSTALL_URL")"
-hash_line=""
+corrupted=""
+good=""
+bad=""
+pin_lines=0
+hash_line='^PKG_SHA256="([0-9a-f]{64})"$'
 while IFS= read -r line; do
   if [[ "$line" == PKG_SHA256=* ]]; then
-    hash_line="$line"
+    pin_lines=$((pin_lines + 1))
+    if [[ "$line" =~ $hash_line ]]; then
+      good="${BASH_REMATCH[1]}"
+    fi
+    case "${good:0:1}" in
+      0)
+        bad="1${good:1}"
+        ;;
+      *)
+        bad="0${good:1}"
+        ;;
+    esac
+    line="PKG_SHA256=\"$bad\""
   fi
+  corrupted+="$line"$'\n'
 done <<< "$script"
-if [ -z "$hash_line" ]; then
-  fail "install.sh has no PKG_SHA256= line"
+if [ "$pin_lines" -ne 1 ]; then
+  fail "install.sh has $pin_lines PKG_SHA256= lines, want 1"
 fi
-good="$(grep -oE '[0-9a-f]{64}' <<< "$hash_line")"
-case "${good:0:1}" in
-  0)
-    bad="1${good:1}"
-    ;;
-  *)
-    bad="0${good:1}"
-    ;;
-esac
-pass "PKG_SHA256 ${good:0:12}... becomes ${bad:0:12}..."
+if [ -z "$good" ]; then
+  fail "the PKG_SHA256= line holds no 64-digit hash; is install.sh stamped?"
+fi
+pass "PKG_SHA256 ${good:0:12}... becomes ${bad:0:12}..., on that line only"
 
 step "run the corrupted install.sh"
 before_lines="$(pacman_log_lines)"
-if bash -c "${script/"$good"/"$bad"}"; then
+output="$(mktemp)"
+if bash -c "$corrupted" > "$output" 2>&1; then
+  cat "$output"
   fail "the corrupted install.sh exited 0"
 fi
+cat "$output"
 pass "install.sh exited non-zero"
+if ! grep -qF "has SHA-256 $good, not the pinned $bad" "$output"; then
+  fail "install.sh did not report the package's $good against the pinned $bad"
+fi
+if ! grep -qF "nothing was changed" "$output"; then
+  fail "install.sh did not say nothing was changed"
+fi
+pass "install.sh reported the hash mismatch and that nothing was changed"
 
 step "check that nothing changed"
 if is_installed; then
@@ -53,5 +75,8 @@ if [ -e "$PLUGIN_LINK" ]; then
 fi
 if systemctl --user is-enabled --quiet omatalk.service 2>/dev/null; then
   fail "setup ran: omatalk.service is enabled"
+fi
+if grep -qF "$BIND_LINE" "$HOME/.config/hypr/bindings.lua"; then
+  fail "setup ran: bindings.lua has the F8 line"
 fi
 pass "setup did not run"

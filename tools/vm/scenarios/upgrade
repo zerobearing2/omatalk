@@ -20,6 +20,9 @@ sudo pacman -U --noconfirm "$older"
 old_version="$(installed_version)"
 omatalk setup
 old_pid="$(daemon_pid)"
+if [ "$old_pid" = "0" ]; then
+  fail "the older Daemon did not start"
+fi
 pass "$old_version runs as pid $old_pid"
 if [ "$old_version" = "$PKG_NAME $GUEST_VERSION-1" ]; then
   fail "the older package is already $GUEST_VERSION"

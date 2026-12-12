@@ -7,16 +7,22 @@
 #
 #   tools/vm/run <scenario>
 #
-# Exit codes: the scenario's own. 0 is a pass, 3 is a pass of the half that
-# can run now (the scenario says what it skipped), anything else is a failure.
+# Exit codes: the scenario's own, except 124. 0 is the only pass. 3 is NOT a
+# pass: the scenario ran only the half that can run now and says what it
+# skipped, so the install it exists to prove is still unproven. 124 means the
+# scenario hit the time limit. Anything else is a failure.
 #
 # Env on the host:
 #   OMATALK_VM_DIR       image and model cache (default ~/Claude/omatalk-vm)
 #   OMATALK_VM_LOG_DIR   where log directories go (default $OMATALK_VM_DIR/logs)
+#   OMATALK_VM_TIMEOUT   seconds before a scenario is stopped (default 900)
 #   MEM, SMP             guest memory and CPUs (default 8G and 4)
 #   QEMU_EXTRA           more qemu arguments, split on spaces
 # Env forwarded to the scenario: every GUEST_* variable and
 # OMATALK_DOWNLOAD_BASE. The scenarios document the ones they read.
+# GUEST_REAL_TTY=1 (the fresh scenario only) removes the guest's password-free
+# sudo and runs the install on a pty, so sudo's and pacman's own prompts are
+# answered the way a person would.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -52,11 +58,11 @@ ensure_model() {
   rm -f "$MODELS_DIR/$file"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     --output "$MODELS_DIR/$file.part" "$base/$file"
-  mv "$MODELS_DIR/$file.part" "$MODELS_DIR/$file"
-  if ! echo "$sha256  $MODELS_DIR/$file" | sha256sum -c --quiet; then
-    rm -f "$MODELS_DIR/$file"
+  if ! echo "$sha256  $MODELS_DIR/$file.part" | sha256sum -c --quiet; then
+    rm -f "$MODELS_DIR/$file.part"
     die "$file does not match the pin in setup.sh"
   fi
+  mv "$MODELS_DIR/$file.part" "$MODELS_DIR/$file"
 }
 
 ensure_models() {
@@ -82,7 +88,11 @@ forwarded_env() {
 
 if [ "$#" -ne 1 ]; then
   echo "usage: tools/vm/run <scenario>" >&2
-  echo "scenarios: $(ls "$HERE/scenarios" | tr '\n' ' ')" >&2
+  names=""
+  for path in "$HERE"/scenarios/*; do
+    names="$names ${path##*/}"
+  done
+  echo "scenarios:$names" >&2
   exit 2
 fi
 scenario="$1"
@@ -117,7 +127,8 @@ fi
 
 log_dir="$LOG_ROOT/$(date +%Y%m%d-%H%M%S)-$scenario"
 mkdir -p "$log_dir"
-stage="$(mktemp -d)"
+stage="$log_dir/stage"
+mkdir -p "$stage"
 trap 'rm -rf "$stage"' EXIT
 
 cp -r "$HERE/guest/." "$stage/"
@@ -133,7 +144,7 @@ start="$(date +%s)"
 set +e
 tar -c -C "$stage" . \
   | MEM="${MEM:-8G}" SMP="${SMP:-4}" QEMU_EXTRA="$extra ${QEMU_EXTRA:-}" \
-    "$VM_DIR/vm-boot" "$VM_DIR/$image" "tar -x --one-top-level=vm; bash vm/driver $scenario" 2>&1 \
+    timeout "${OMATALK_VM_TIMEOUT:-900}" "$VM_DIR/vm-boot" "$VM_DIR/$image" "tar -x --one-top-level=vm; bash vm/driver $scenario" 2>&1 \
   | tee "$log_dir/run.log"
 status="${PIPESTATUS[1]}"
 set -e
@@ -142,4 +153,9 @@ seconds=$(( $(date +%s) - start ))
 printf 'scenario=%s\nexit=%s\nwall_seconds=%s\nmodels_fetch_seconds=%s\n' \
   "$scenario" "$status" "$seconds" "$models_fetch_s" > "$log_dir/result"
 msg "scenario $scenario exited $status after ${seconds}s (log: $log_dir/run.log)"
+if [ "$status" -eq 3 ]; then
+  msg "exit 3 is NOT a pass: part of the scenario did not run"
+elif [ "$status" -eq 124 ]; then
+  msg "the scenario hit the ${OMATALK_VM_TIMEOUT:-900}s time limit"
+fi
 exit "$status"

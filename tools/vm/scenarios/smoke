@@ -35,6 +35,12 @@ sudo true
 pass "sudo"
 
 step "the model cache is mounted"
+# Only that the share is mounted: this scenario does not fetch the models, so
+# the cache can be empty. The scenarios that need them check them (setup.sh
+# checks both files against its pins).
+if ! mountpoint -q /mnt/omatalk-models; then
+  fail "/mnt/omatalk-models is not a mount"
+fi
 ls -l /mnt/omatalk-models
 pass "9p share mounted"
 

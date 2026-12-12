@@ -51,6 +51,9 @@ if [ ! -e "$HOME/.config/omarchy/plugins/zerobearing.omatalk/.git" ]; then
 fi
 pass "0.11.0 plugin is a git checkout"
 old_pid="$(daemon_pid)"
+if [ "$old_pid" = "0" ]; then
+  fail "the 0.11.0 Daemon did not start"
+fi
 pass "the 0.11.0 Daemon runs as pid $old_pid"
 
 if [ -z "${GUEST_INSTALL_URL:-}" ]; then
@@ -73,3 +76,8 @@ if [ -e "$old_unit" ]; then
   fail "the old unit $old_unit still exists"
 fi
 pass "the old unit is gone"
+new_pid="$(daemon_pid)"
+if [ "$new_pid" = "$old_pid" ]; then
+  fail "the 0.11.0 Daemon is still running (pid $old_pid)"
+fi
+pass "the Daemon moved to the package: pid $old_pid -> $new_pid"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # vm-needs: models
-# downgrade-refused: a newer omatalk-bin is installed. install.sh refuses and
-# changes nothing.
+# downgrade-refused: a newer omatalk-bin is installed. install.sh refuses, says
+# so, and changes nothing. Any non-zero exit is not enough: a failed download
+# exits non-zero too, so the refusal message must be in the output.
 #
 # Needs P2's install.sh and a local build of the package at a higher version.
 # Env:
@@ -22,10 +23,20 @@ before_lines="$(pacman_log_lines)"
 pass "installed $before"
 
 step "run install.sh"
-if run_install_script "$GUEST_INSTALL_URL"; then
+output="$(mktemp)"
+if run_install_script "$GUEST_INSTALL_URL" > "$output" 2>&1; then
+  cat "$output"
   fail "install.sh exited 0; it should refuse a downgrade"
 fi
+cat "$output"
 pass "install.sh exited non-zero"
+if ! grep -qF "is newer than" "$output"; then
+  fail "install.sh did not say the installed package is newer"
+fi
+if ! grep -qF "not downgrading" "$output"; then
+  fail "install.sh did not say it is not downgrading"
+fi
+pass "install.sh said the installed package is newer and it is not downgrading"
 
 step "check that nothing changed"
 if [ "$(installed_version)" != "$before" ]; then
