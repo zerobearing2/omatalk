@@ -88,8 +88,9 @@ impl fmt::Display for SpeechError {
     }
 }
 
-/// Load failure at Daemon start (missing model, no libonnxruntime, no
-/// libespeak-ng). The Daemon prints it and exits non-zero; systemd retries.
+/// Load failure (missing model, no libonnxruntime, no libespeak-ng). At
+/// Daemon start it is printed and the Daemon exits non-zero; systemd retries.
+/// On a reload it fails that press and the next press loads again.
 #[derive(Debug)]
 pub struct LoadError(pub String);
 
