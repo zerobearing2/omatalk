@@ -18,7 +18,10 @@ curl -fsSL https://omatalk.zerobearing.com/install.sh | bash
 
 `install.sh` downloads its own release's package, checks its SHA-256, runs
 `sudo pacman -U` on the file, and execs `omatalk setup`. Rerunning the command
-upgrades. The site and README also give the same steps by hand, for people who
+upgrades. It leaves a newer installed package alone, so it never downgrades,
+and it stops when the installed version already matches. The release commit
+pins `VERSION` and `PKG_SHA256` in `install.sh`, which reverses ADR 0009's "no
+release commit rewrites a pin". The site and README also give the same steps by hand, for people who
 will not pipe a script into bash. Uninstalling stays `omarchy pkg drop omatalk-bin`.
 
 ## Why download, then `pacman -U`
