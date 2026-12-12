@@ -107,8 +107,8 @@ the path and the audio's length.
 ## Config
 
 The panel and `omatalk config set` save to `~/.config/omatalk/config.toml`.
-They set voice, speed, media pause, and wake lead. Edit the file by hand for
-the rest. The file does not
+The panel sets voice, speed, media pause, and wake lead, and `config set` also
+sets `unload_after_min`. Edit the file by hand for the rest. The file does not
 exist until you set something, and every key is optional. Each press reads the
 file again, so changes apply to the next press with no restart.
 
@@ -130,6 +130,31 @@ file again, so changes apply to the next press with no restart.
 Commands are lists of strings, not shell lines. A bad value makes the press
 fail with a notification naming the key, for example
 `config.toml: speed must be between 0.5 and 2.0`. Unknown keys are ignored.
+
+## Low-memory machines
+
+The Daemon holds the speech model in memory, about 490 MB. On a machine that is
+short on RAM and speaks now and then, let it give that back:
+
+```sh
+omatalk config set unload_after_min 5
+```
+
+After that many minutes without speech (1 to 60), the Daemon drops the model
+and falls to about 55 MB. The next press loads it again, and the first audio
+comes after about 0.7 s instead of 0.3 s. `omatalk status` reads `idle` the
+whole time, and `journalctl --user -u omatalk.service` shows `model unloaded`
+and `model loaded in N ms`. The default, 0, never unloads.
+
+Measured on a Ryzen 7 7840HS with an NVMe disk: 13 reloads, press to first
+audio 682 to 718 ms (median 689 ms), of which the load is about 380 ms. After
+13 unloads the floor was still 55 MB. With the model file evicted from the page
+cache first (`dd iflag=nocache`), the reload took 718 ms, about 30 ms more.
+A slower disk adds more.
+
+The wait comes from the last press, so changing it while idle does not cancel
+an unload already due. A load that fails, for example when the model file is
+gone, reports an error for that press, and the next press tries again.
 
 ## Bluetooth and HDMI audio
 
