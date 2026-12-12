@@ -302,6 +302,10 @@ fn dispatcher_fetches_the_latest_release_by_default() {
         downloads[0].ends_with(&format!(" https://github.com/{latest}")),
         "{downloads:?}"
     );
+    assert!(
+        downloads[0].contains("--proto =https --proto-redir =https --tlsv1.2 "),
+        "{downloads:?}"
+    );
 }
 
 /// `curl -f` exits 18 when a transfer ends early. The old `exec bash -c

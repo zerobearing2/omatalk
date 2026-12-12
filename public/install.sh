@@ -16,7 +16,7 @@ main() {
   local url="https://github.com/$REPO/releases/latest/download/install.sh"
   local script
 
-  if ! script="$(curl -fsSL "$url")"; then
+  if ! script="$(curl --proto =https --proto-redir =https --tlsv1.2 -fsSL "$url")"; then
     echo "Could not fetch $url; nothing was changed" >&2
     exit 1
   fi

@@ -68,7 +68,9 @@ main() {
 
   if installed="$(pacman -Q "$PKG_NAME" 2>/dev/null)"; then
     installed="${installed#* }"
-    order="$(vercmp "$installed" "$target")"
+    # An OPR pkgrel bump (0.12.3-2) is the same release as 0.12.3-1, so only
+    # the pkgver is compared.
+    order="$(vercmp "${installed%-*}" "$pkgver")"
     if [ "$order" -eq 0 ]; then
       msg "$PKG_NAME $installed is up to date"
       exec "$OMATALK_BIN" setup

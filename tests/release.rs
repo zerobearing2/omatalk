@@ -557,6 +557,48 @@ fn the_release_build_ignores_the_builders_encoded_rustflags() {
     assert_eq!(encoded, ["build-encoded CARGO_ENCODED_RUSTFLAGS="]);
 }
 
+/// A value that is not a hash or a version never reaches sed, so a stray `/`
+/// or `&` cannot rewrite the installer.
+#[test]
+fn stamp_installer_refuses_a_bad_hash_or_version_and_leaves_the_file() {
+    let fx = Fixture::new();
+    let hash = "0123456789abcdef".repeat(4);
+    let upper = hash.to_uppercase();
+    let long = format!("{hash}0");
+    let cases = [
+        ("0.10.0", "", "not a SHA-256"),
+        ("0.10.0", "ABCDEF", "not a SHA-256"),
+        ("0.10.0", upper.as_str(), "not a SHA-256"),
+        ("0.10.0", long.as_str(), "not a SHA-256"),
+        ("", hash.as_str(), "not a release version"),
+        ("0.10", hash.as_str(), "not a release version"),
+        ("0.10.0-rc", hash.as_str(), "not a release version"),
+        ("0.10.0/&", hash.as_str(), "not a release version"),
+        ("v0.10.0", hash.as_str(), "not a release version"),
+    ];
+    for (version, sha256, message) in cases {
+        let script = fx.sys.path("installer.sh");
+        write(&script, INSTALLER);
+        let mut cmd = fx.sys.command("bash");
+        cmd.arg("-c")
+            .arg("source scripts/lib.sh\nstamp_installer \"$1\" \"$2\" \"$3\"\n")
+            .arg("bash")
+            .arg(&script)
+            .arg(version)
+            .arg(sha256)
+            .current_dir(&fx.work);
+        let result = run(&mut cmd, "");
+
+        assert_eq!(result.code, 1, "{version} {sha256}: {}", result.stderr);
+        assert!(
+            result.stderr.contains(message),
+            "{version} {sha256}: {}",
+            result.stderr
+        );
+        assert_eq!(read(&script), INSTALLER, "{version} {sha256}");
+    }
+}
+
 /// build_package runs inside an `if`, where errexit is off, so each step
 /// checks itself.
 #[test]

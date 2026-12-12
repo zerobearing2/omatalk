@@ -126,31 +126,37 @@ fn a_bad_hash_changes_nothing_and_runs_no_setup() {
     assert_eq!(names(fake.path("tmp")), Vec::<String>::new());
 }
 
-/// A rerun skips the download and pacman, and still runs setup.
+/// A rerun skips the download and pacman, and still runs setup. Only the
+/// pkgver counts: an OPR pkgrel bump is the same release.
 #[test]
 fn the_installed_version_equal_to_this_release_skips_the_download() {
-    for (version, pkgver) in [("0.12.3", "0.12.3-1"), ("0.12.3-rc.1", "0.12.3rc1-1")] {
+    for (version, pkgver, installed) in [
+        ("0.12.3", "0.12.3-1", "0.12.3-1"),
+        ("0.12.3", "0.12.3-1", "0.12.3-2"),
+        ("0.12.3-rc.1", "0.12.3rc1-1", "0.12.3rc1-1"),
+        ("0.12.3-rc.1", "0.12.3rc1-1", "0.12.3rc1-3"),
+    ] {
         let (fake, sha256) = machine(version, pkgver);
-        fake.seed_package(pkgver);
+        fake.seed_package(installed);
 
         let result = fake.install_stamped(version, &sha256, "");
 
-        assert_eq!(result.code, 0, "{version}: {}", result.stderr);
+        assert_eq!(result.code, 0, "{installed}: {}", result.stderr);
         assert!(
             result
                 .stdout
-                .contains(&format!("omatalk-bin {pkgver} is up to date")),
-            "{version}: {}",
+                .contains(&format!("omatalk-bin {installed} is up to date")),
+            "{installed}: {}",
             result.stdout
         );
         assert_eq!(
             fake.calls(&["curl", "sudo", "omarchy"]),
             Vec::<String>::new()
         );
-        assert_eq!(setup_calls(&fake), 1, "{version}");
+        assert_eq!(setup_calls(&fake), 1, "{installed}");
         assert_eq!(
             fake.installed_package().unwrap(),
-            format!("omatalk-bin {pkgver}")
+            format!("omatalk-bin {installed}")
         );
     }
 }
@@ -160,7 +166,7 @@ fn the_installed_version_equal_to_this_release_skips_the_download() {
 fn a_newer_installed_version_refuses_and_changes_nothing() {
     for (version, pkgver, installed) in [
         ("0.12.3", "0.12.3-1", "0.12.4-1"),
-        ("0.12.3", "0.12.3-1", "0.12.3-2"),
+        ("0.12.3", "0.12.3-1", "0.12.4-2"),
         ("0.12.3", "0.12.3-1", "0.12.3.r5.gabcdef0-1"),
         ("0.12.3", "0.12.3-1", "1:0.1.0-1"),
         ("0.12.3-rc.1", "0.12.3rc1-1", "0.12.3-1"),
