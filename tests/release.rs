@@ -11,7 +11,8 @@ use common::{Run, System, chmod, copy_packaging, copy_plugin, names, read, repo,
 const MANIFEST: &str = "[dependencies.early]\nversion = \"1.0.0\"\n\n\
                         [package]\nname = \"omatalk\"\nversion = \"0.9.0\"\n\n\
                         [dependencies.late]\nversion = \"2.0.0\"\n";
-const INSTALLER: &str = "#!/bin/sh\n";
+const INSTALLER: &str =
+    "#!/bin/sh\nVERSION=\"0.0.0-dev\"\nPKG_SHA256=\"unstamped\"\necho install\n";
 const GH_LATEST: &str = "gh api repos/zerobearing2/omatalk/releases/latest --jq .tag_name";
 
 /// Everything a refused or failed run must leave alone.
@@ -278,7 +279,11 @@ fn rc_publishes_only_a_tag_and_a_prerelease() {
         fx.show(&format!("{tag}:Cargo.toml")),
         MANIFEST.replace("\"0.9.0\"", "\"0.10.0-rc.1\"").trim()
     );
-    assert_eq!(fx.show(&format!("{tag}:install.sh")), INSTALLER.trim());
+    assert!(
+        fx.show(&format!("{tag}:install.sh"))
+            .contains("VERSION=\"0.10.0-rc.1\"")
+    );
+    assert_eq!(fx.show("master:install.sh"), INSTALLER.trim());
     assert!(fx.show("master:Cargo.toml").contains("version = \"0.9.0\""));
 
     assert_eq!(
@@ -357,6 +362,66 @@ fn a_release_uploads_exactly_the_tarball_the_package_their_checksums_and_install
         let result = run(&mut check, "");
         assert_eq!(result.code, 0, "{tag}: {}", result.stdout);
     }
+}
+
+/// The uploaded install.sh is the tag's own file: it names the tag's version,
+/// pins the SHA-256 of the package uploaded beside it, and is part of the
+/// release commit. Master keeps its unreleased copy.
+#[test]
+fn the_uploaded_install_sh_names_the_version_pins_the_package_and_is_in_the_release_commit() {
+    let fx = Fixture::new();
+    assert_eq!(fx.release("rc", "0.10.0").code, 0);
+    assert_eq!(fx.release("stable", "0.10.0").code, 0);
+
+    for (tag, version) in [("v0.10.0-rc.1", "0.10.0-rc.1"), ("v0.10.0", "0.10.0")] {
+        let dir = fx.sys.path(&format!("state/assets/{tag}"));
+        let hash = common::sha256(dir.join("omatalk-bin-x86_64.pkg.tar.zst"));
+        let want = INSTALLER
+            .replace("\"0.0.0-dev\"", &format!("\"{version}\""))
+            .replace("\"unstamped\"", &format!("\"{hash}\""));
+        let uploaded = read(dir.join("install.sh"));
+        assert_eq!(uploaded, want, "{tag}");
+        assert_eq!(fx.show(&format!("refs/tags/{tag}:install.sh")), want.trim());
+        let changed = fx.origin_git(&[
+            "show",
+            "--name-only",
+            "--format=",
+            &format!("refs/tags/{tag}"),
+        ]);
+        assert_eq!(
+            changed.lines().collect::<Vec<_>>(),
+            ["Cargo.toml", "install.sh"],
+            "{tag}"
+        );
+    }
+    assert_eq!(fx.show("master:install.sh"), INSTALLER.trim());
+}
+
+/// An install.sh with no pins would ship unstamped, so the release stops
+/// before it tags.
+#[test]
+fn an_install_sh_that_cannot_be_stamped_stops_the_release_before_it_tags() {
+    let fx = Fixture::new();
+    write(fx.work.join("install.sh"), "#!/bin/sh\necho install\n");
+    fx.work_git(&["commit", "--quiet", "-am", "Drop the pins"]);
+    fx.work_git(&["push", "--quiet", "origin", "master"]);
+    let before = fx.observe();
+
+    let result = fx.release("rc", "0.10.0");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("could not stamp install.sh; nothing was pushed"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fx.origin_tags(), Vec::<String>::new());
+    assert_eq!(fx.work_git(&["tag", "--list"]), "");
+    assert_eq!(fx.release_creates(), Vec::<String>::new());
+    assert_eq!(fx.observe(), before);
+    fx.assert_no_worktree_left();
 }
 
 #[test]
@@ -624,7 +689,10 @@ fn stable_publishes_latest_from_the_master_the_last_rc_tested() {
         fx.show("refs/tags/v0.10.0:Cargo.toml"),
         MANIFEST.replace("\"0.9.0\"", "\"0.10.0\"").trim()
     );
-    assert_eq!(fx.show("refs/tags/v0.10.0:install.sh"), INSTALLER.trim());
+    assert!(
+        fx.show("refs/tags/v0.10.0:install.sh")
+            .contains("VERSION=\"0.10.0\"")
+    );
 
     let creates = fx.release_creates();
     let create = words(creates.last().unwrap());

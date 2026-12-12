@@ -10,7 +10,8 @@
 # commit exist only in a temporary worktree. The commit is tagged, and only the
 # tag is pushed. An RC is optional before a stable release. The release
 # uploads the tarball, the omatalk-bin package built from the same binary, a
-# .sha256 for each, and install.sh, a tracked file.
+# .sha256 for each, and install.sh, stamped with the version and the package's
+# SHA-256 and committed in the release commit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -266,7 +267,14 @@ for asset in "$TARBALL" "$TARBALL.sha256" "$PACKAGE" "$PACKAGE.sha256"; do
   fi
 done
 
-git add Cargo.toml Cargo.lock
+# The tag's install.sh is the uploaded one: it names this version and pins the
+# package built above.
+read -r package_sha256 _ < "$PACKAGE.sha256"
+if ! stamp_installer install.sh "$release_version" "$package_sha256"; then
+  die "could not stamp install.sh; nothing was pushed"
+fi
+
+git add Cargo.toml Cargo.lock install.sh
 git commit --quiet -m "Release $tag"
 git tag "$tag"
 tag_created=1
