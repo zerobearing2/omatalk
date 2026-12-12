@@ -53,5 +53,16 @@ if [[ -z $runner ]]; then
   exit 0
 fi
 
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  "$runner" -input "$ROOT/tests/qml" -import "$ROOT/tests/qml/imports" -o -,txt
+  "$runner" -input "$ROOT/tests/qml" -import "$ROOT/tests/qml/imports" -o -,txt 2>&1 \
+  | tee "$log"
+
+# A QML warning means a binding or lookup failed, even when every test passes.
+warnings=$(grep -c -E '^Q(WARN|CRITICAL)' "$log" || true)
+if [[ $warnings -ne 0 ]]; then
+  echo "QML tests passed but printed $warnings QWARN/QCRITICAL lines above; fix them" >&2
+  exit 1
+fi
