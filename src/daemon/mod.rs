@@ -29,7 +29,6 @@ use actor::{Actor, Command, Press, SpeakOutcome};
 /// means ready. Returns only on a startup error (printed by the caller, exit 1;
 /// systemd retries).
 pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
-    limit_malloc_arenas();
     abort_on_panic_outside_synth();
     let engine = speech::load_engine(&paths.models, paths.fake_engine).map_err(|e| e.0)?;
     let listener = bind(paths)?;
@@ -80,15 +79,6 @@ fn bind(paths: &Paths) -> Result<UnixListener, String> {
         _ => {}
     }
     UnixListener::bind(socket).map_err(at)
-}
-
-/// One malloc arena, set before any thread starts. With glibc's per-thread
-/// arenas, the memory floor after an unload creeps up with each reload,
-/// because each load's threads leave their arenas behind. A long Utterance
-/// is no slower on one arena.
-fn limit_malloc_arenas() {
-    // SAFETY: mallopt sets a glibc parameter and touches no Rust memory.
-    unsafe { libc::mallopt(libc::M_ARENA_MAX, 1) };
 }
 
 /// A panicked actor, connection, or playback thread may have left state half

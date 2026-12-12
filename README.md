@@ -146,11 +146,12 @@ comes after about 0.7 s instead of 0.3 s. `omatalk status` reads `idle` the
 whole time, and `journalctl --user -u omatalk.service` shows `model unloaded`
 and `model loaded in N ms`. The default, 0, never unloads.
 
-Measured on a Ryzen 7 7840HS with an NVMe disk: 13 reloads, press to first
-audio 682 to 718 ms (median 689 ms), of which the load is about 380 ms. After
-13 unloads the floor was still 55 MB. With the model file evicted from the page
-cache first (`dd iflag=nocache`), the reload took 718 ms, about 30 ms more.
-A slower disk adds more.
+Measured on a Ryzen 7 7840HS with an NVMe disk: 15 reloads, press to first
+audio 696 to 714 ms (median 704 ms), of which the load is about 395 ms. The
+unloaded floor was 53 MB before the reloads and 53 to 58 MB after each of 14
+more. The first reload after a load can sit a few MB above the rest. With the
+model file evicted from the page cache first (`dd iflag=nocache`), a reload
+takes about 30 ms more. A slower disk adds more.
 
 The wait comes from the last press, so changing it while idle does not cancel
 an unload already due. A load that fails, for example when the model file is
