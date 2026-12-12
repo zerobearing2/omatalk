@@ -232,7 +232,7 @@ step_plugin() {
   fi
 
   if [ ! -d "$PLUGIN_SOURCE" ]; then
-    warn "$PLUGIN_SOURCE is missing; F8 still speaks. Reinstall the package: omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup"
+    warn "$PLUGIN_SOURCE is missing; F8 still speaks. Reinstall the package: omarchy pkg drop omatalk-bin && curl -fsSL https://omatalk.zerobearing.com/install.sh | bash"
     return
   fi
 
@@ -279,7 +279,7 @@ step_welcome() {
 }
 
 if [ ! -x "$OMATALK_BIN" ]; then
-  msg "$OMATALK_BIN is missing. Install the package first: omarchy pkg add omatalk-bin"
+  msg "$OMATALK_BIN is missing. Install the package first: curl -fsSL https://omatalk.zerobearing.com/install.sh | bash"
   exit 1
 fi
 

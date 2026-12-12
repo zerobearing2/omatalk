@@ -1,0 +1,13 @@
+#!/bin/sh
+# Prints -1, 0 or 1 like pacman's vercmp. A version sort stands in for it,
+# with an rc suffix sorted below the release: 0.12.3rc1-1 < 0.12.3-1.
+set -eu
+a="$(printf '%s\n' "$1" | sed 's/rc/~rc/')"
+b="$(printf '%s\n' "$2" | sed 's/rc/~rc/')"
+if [ "$a" = "$b" ]; then
+  echo 0
+elif [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n 1)" = "$a" ]; then
+  echo -1
+else
+  echo 1
+fi

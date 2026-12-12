@@ -1,0 +1,48 @@
+#!/bin/sh
+# A package database of one entry: $FAKE_STATE/installed holds the
+# `omatalk-bin <version>` line `pacman -Q` prints. `pacman -U <file>` replaces
+# it with the first line of <file>, so a test serves the package it expects
+# installed. Without --noconfirm it reads its answer from stdin and saves it
+# in $FAKE_STATE/pacman-stdin. FAKE_PACMAN_U_FAIL=1 makes -U fail.
+set -eu
+printf 'pacman %s\n' "$*" >> "$FAKE_LOG"
+case "${1:-}" in
+  -Q)
+    if [ ! -f "$FAKE_STATE/installed" ]; then
+      echo "error: package '${2:-}' was not found" >&2
+      exit 1
+    fi
+    cat "$FAKE_STATE/installed"
+    ;;
+  -U)
+    shift
+    if [ "${FAKE_ROOT:-}" != 1 ]; then
+      echo "error: you cannot perform this operation unless you are root." >&2
+      exit 1
+    fi
+    ask=1
+    file=""
+    for arg in "$@"; do
+      case "$arg" in
+        --noconfirm)
+          ask=0
+          ;;
+        *)
+          file="$arg"
+          ;;
+      esac
+    done
+    if [ "$ask" -eq 1 ]; then
+      cat > "$FAKE_STATE/pacman-stdin"
+    fi
+    if [ "${FAKE_PACMAN_U_FAIL:-0}" = 1 ]; then
+      echo "error: failed to prepare transaction (could not satisfy dependencies)" >&2
+      exit 1
+    fi
+    head -n 1 "$file" > "$FAKE_STATE/installed"
+    ;;
+  *)
+    echo "pacman: unexpected call: $*" >&2
+    exit 1
+    ;;
+esac

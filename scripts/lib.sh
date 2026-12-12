@@ -37,6 +37,42 @@ installer_pin() {
   return 1
 }
 
+# Stamp a release's version and its package's SHA-256 into the VERSION= and
+# PKG_SHA256= lines of an install.sh, then check that both took. Both values
+# are checked first, so they need no escaping in sed.
+#   stamp_installer <install.sh> <version> <sha256>
+stamp_installer() {
+  local script="$1"
+  local version="$2"
+  local sha256="$3"
+
+  if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "not a SHA-256 to stamp: '$sha256'" >&2
+    return 1
+  fi
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+    echo "not a release version to stamp: '$version'" >&2
+    return 1
+  fi
+
+  sed -i \
+    -e "s/^VERSION=\".*\"\$/VERSION=\"$version\"/" \
+    -e "s/^PKG_SHA256=\".*\"\$/PKG_SHA256=\"$sha256\"/" \
+    "$script"
+  if [ "$(installer_pin "$script" VERSION)" != "$version" ]; then
+    echo "could not stamp VERSION into $script" >&2
+    return 1
+  fi
+  if [ "$(installer_pin "$script" PKG_SHA256)" != "$sha256" ]; then
+    echo "could not stamp PKG_SHA256 into $script" >&2
+    return 1
+  fi
+  if ! bash -n "$script"; then
+    echo "$script does not parse after stamping" >&2
+    return 1
+  fi
+}
+
 PLUGIN_ID="zerobearing.omatalk"
 PLUGIN_FILES=(manifest.json BarWidget.qml Panel.qml LICENSE)
 
