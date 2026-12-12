@@ -1,0 +1,41 @@
+#!/bin/sh
+# Checks the recipe's inputs are staged in the current directory, then writes
+# a text "package" to $PKGDEST that records what went in: the pkgver, the
+# SOURCE_DATE_EPOCH, the binary, and the plugin manifest's version line.
+# FAKE_MAKEPKG_FAIL=1 makes it exit 1.
+set -eu
+printf 'makepkg %s\n' "$*" >> "$FAKE_LOG"
+if [ "${FAKE_MAKEPKG_FAIL:-}" = 1 ]; then
+  echo "==> ERROR: fake makepkg failure" >&2
+  exit 1
+fi
+config=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config)
+      config="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+if ! grep -q '^PACKAGER=' "$config"; then
+  echo "makepkg: $config sets no PACKAGER" >&2
+  exit 1
+fi
+for input in PKGBUILD omatalk omatalk.service LICENSE omarchy-plugin.tar \
+  package-remove package-restart remove-user-services.hook restart-user-services.hook; do
+  if [ ! -f "$input" ]; then
+    echo "makepkg: $input is not staged" >&2
+    exit 1
+  fi
+done
+mkdir -p "$PKGDEST"
+{
+  printf 'pkgver=%s\n' "$OMATALK_PKGVER"
+  printf 'epoch=%s\n' "$SOURCE_DATE_EPOCH"
+  printf 'binary=%s\n' "$(cat omatalk)"
+  tar -xOf omarchy-plugin.tar zerobearing.omatalk/manifest.json | grep '"version"'
+} > "$PKGDEST/omatalk-bin-$OMATALK_PKGVER-1-x86_64.pkg.tar.zst"

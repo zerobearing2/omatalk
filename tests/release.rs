@@ -6,7 +6,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Run, System, chmod, copy_plugin, names, read, repo, run, write};
+use common::{Run, System, chmod, copy_packaging, copy_plugin, names, read, repo, run, write};
 
 const MANIFEST: &str = "[dependencies.early]\nversion = \"1.0.0\"\n\n\
                         [package]\nname = \"omatalk\"\nversion = \"0.9.0\"\n\n\
@@ -61,6 +61,7 @@ impl Fixture {
             write(fx.work.join(name), std::fs::read(repo(name)).unwrap());
         }
         copy_plugin(&fx.work);
+        copy_packaging(&fx.work);
         chmod(fx.work.join("scripts/release.sh"), 0o755);
         chmod(fx.work.join("scripts/build.sh"), 0o755);
         write(fx.work.join("Cargo.toml"), MANIFEST);
@@ -290,7 +291,6 @@ fn rc_publishes_only_a_tag_and_a_prerelease() {
             "cargo build --release --locked",
         ]
     );
-    assert!(fx.work.join("target/release/omatalk").is_file());
 
     let creates = fx.release_creates();
     assert_eq!(creates.len(), 1, "{creates:?}");
@@ -303,6 +303,8 @@ fn rc_publishes_only_a_tag_and_a_prerelease() {
         "--latest=false",
         "omatalk-x86_64.tar.gz",
         "omatalk-x86_64.tar.gz.sha256",
+        "omatalk-bin-x86_64.pkg.tar.zst",
+        "omatalk-bin-x86_64.pkg.tar.zst.sha256",
         "install.sh",
     ] {
         assert!(create.contains(&want), "{want} missing from {create:?}");
@@ -324,6 +326,126 @@ fn rc_publishes_only_a_tag_and_a_prerelease() {
         result.stdout
     );
     assert!(!result.stdout.contains("curl"), "{}", result.stdout);
+}
+
+fn assets(fx: &Fixture, tag: &str) -> Vec<String> {
+    names(fx.sys.path(&format!("state/assets/{tag}")))
+}
+
+#[test]
+fn a_release_uploads_exactly_the_tarball_the_package_their_checksums_and_install_sh() {
+    let fx = Fixture::new();
+    assert_eq!(fx.release("rc", "0.10.0").code, 0);
+    assert_eq!(fx.release("stable", "0.10.0").code, 0);
+
+    for tag in ["v0.10.0-rc.1", "v0.10.0"] {
+        assert_eq!(
+            assets(&fx, tag),
+            [
+                "install.sh",
+                "omatalk-bin-x86_64.pkg.tar.zst",
+                "omatalk-bin-x86_64.pkg.tar.zst.sha256",
+                "omatalk-x86_64.tar.gz",
+                "omatalk-x86_64.tar.gz.sha256",
+            ],
+            "{tag}"
+        );
+        let mut check = Command::new("sha256sum");
+        check
+            .args(["-c", "omatalk-bin-x86_64.pkg.tar.zst.sha256"])
+            .current_dir(fx.sys.path(&format!("state/assets/{tag}")));
+        let result = run(&mut check, "");
+        assert_eq!(result.code, 0, "{tag}: {}", result.stdout);
+    }
+}
+
+#[test]
+fn the_package_is_built_from_the_release_binary_at_the_release_version() {
+    let fx = Fixture::new();
+    let master = fx.origin_master();
+    let epoch = fx.origin_git(&["log", "-1", "--format=%ct", &master]);
+    assert_eq!(fx.release("rc", "0.10.0").code, 0);
+    assert_eq!(fx.release("stable", "0.10.0").code, 0);
+
+    // pkgver has no hyphen, and the manifest carries the pkgver.
+    for (tag, pkgver) in [("v0.10.0-rc.1", "0.10.0rc1"), ("v0.10.0", "0.10.0")] {
+        let package = read(fx.sys.path(&format!(
+            "state/assets/{tag}/omatalk-bin-x86_64.pkg.tar.zst"
+        )));
+        for want in [
+            format!("pkgver={pkgver}\n"),
+            format!("epoch={epoch}\n"),
+            "binary=fake omatalk binary\n".to_owned(),
+            format!("\"version\": \"{pkgver}\""),
+        ] {
+            assert!(package.contains(&want), "{tag}: {want:?} not in {package}");
+        }
+    }
+
+    let configs: Vec<String> = fx
+        .calls("makepkg")
+        .into_iter()
+        .map(|line| line.split(" --config ").nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(configs.len(), 2);
+    for config in configs {
+        assert!(config.ends_with("packaging/build/makepkg.conf"), "{config}");
+    }
+}
+
+/// The release binary builds in an empty target dir, with the builder's
+/// directories rewritten to fixed paths.
+#[test]
+fn the_release_binary_builds_in_a_fresh_target_dir_without_the_builders_paths() {
+    let fx = Fixture::new();
+    assert_eq!(fx.release("rc", "0.10.0").code, 0);
+
+    let builds: Vec<String> = fx
+        .sys
+        .commands()
+        .into_iter()
+        .filter(|line| line.starts_with("build-env "))
+        .collect();
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    let build = &builds[0];
+    let target = build
+        .strip_prefix("build-env CARGO_TARGET_DIR=")
+        .and_then(|rest| rest.split(" RUSTFLAGS=").next())
+        .unwrap();
+    assert!(!target.starts_with(fx.work.to_str().unwrap()), "{build}");
+    assert!(target.ends_with("/target"), "{build}");
+    let home = fx.sys.path("home");
+    for want in [
+        format!("--remap-path-prefix={}=/build/home", home.display()),
+        "=/build/release".to_owned(),
+    ] {
+        assert!(build.contains(&want), "{want} missing from {build}");
+    }
+}
+
+#[test]
+fn a_failing_makepkg_stops_the_release_before_it_tags() {
+    let fx = Fixture::new();
+    let before = fx.observe();
+
+    let mut cmd = fx.script("rc", "0.10.0");
+    cmd.env("FAKE_MAKEPKG_FAIL", "1");
+    let result = run(&mut cmd, "");
+
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("could not build the package; nothing was pushed"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fx.calls("makepkg").len(), 1);
+    assert_eq!(fx.origin_tags(), Vec::<String>::new());
+    assert_eq!(fx.work_git(&["tag", "--list"]), "");
+    assert_eq!(fx.release_creates(), Vec::<String>::new());
+    assert_eq!(fx.observe(), before);
+    fx.assert_no_worktree_left();
 }
 
 #[test]
