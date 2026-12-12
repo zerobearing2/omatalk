@@ -2,6 +2,7 @@
 # A GitHub that holds one releases/latest tag in $FAKE_STATE/latest.
 # `gh release create` points it at the new tag unless the release is a
 # prerelease or has --latest=false. FAKE_GH_LATEST_AFTER overrides that.
+# Each uploaded asset is copied to $FAKE_STATE/assets/<tag>/.
 # FAKE_GH_API_FAIL=1 makes every `gh api` call fail with an HTTP 500.
 set -eu
 printf 'gh %s\n' "$*" >> "$FAKE_LOG"
@@ -31,11 +32,13 @@ case "${1:-} ${2:-}" in
         --prerelease | --latest=false)
           moves_latest=0
           ;;
-        *.tar.gz | *.sha256 | install.sh)
+        *.tar.gz | *.pkg.tar.zst | *.sha256 | install.sh)
           if [ ! -f "$arg" ]; then
             echo "gh: missing asset $arg" >&2
             exit 1
           fi
+          mkdir -p "$FAKE_STATE/assets/$tag"
+          cp "$arg" "$FAKE_STATE/assets/$tag/$arg"
           ;;
       esac
     done

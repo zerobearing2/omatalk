@@ -1,7 +1,7 @@
 pkgname=omatalk-bin
-pkgver=${OMATALK_PKGVER:?set OMATALK_PKGVER, or run scripts/dev-install.sh}
+pkgver=${OMATALK_PKGVER:?set OMATALK_PKGVER, or build through build_package in scripts/lib.sh}
 pkgrel=1
-pkgdesc='Local text-to-speech for Omarchy (dev build)'
+pkgdesc='Local text-to-speech for Omarchy'
 arch=('x86_64')
 url='https://github.com/zerobearing2/omatalk'
 license=('MIT')
@@ -37,9 +37,9 @@ package() {
     install -Dm644 "${srcdir}/LICENSE" \
         "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 
-    # makepkg extracts omarchy-plugin.tar into srcdir. scripts/dev-install.sh
-    # stages it with the manifest version set to this pkgver; the check catches
-    # a PKGBUILD built without that step.
+    # makepkg extracts omarchy-plugin.tar into srcdir. build_package in
+    # scripts/lib.sh stages it with the manifest version set to this pkgver;
+    # the check catches a PKGBUILD built without that step.
     grep -q "\"version\": \"${pkgver}\"" "${srcdir}/zerobearing.omatalk/manifest.json"
     install -d "${pkgdir}/usr/share/omatalk/omarchy-plugin"
     cp -rL --no-preserve=mode "${srcdir}/zerobearing.omatalk" \

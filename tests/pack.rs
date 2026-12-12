@@ -180,7 +180,7 @@ fn unit_runs_the_packaged_binary_as_the_daemon() {
 }
 
 fn hook(name: &str) -> Vec<(String, String)> {
-    read(repo(&format!("packaging/dev/{name}")))
+    read(repo(&format!("packaging/omatalk-bin/{name}")))
         .lines()
         .filter_map(|line| line.split_once(" = "))
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -193,7 +193,7 @@ fn hook_has(hook: &[(String, String)], key: &str, value: &str) -> bool {
 
 #[test]
 fn remove_hook_runs_before_removal_and_aborts_on_failure() {
-    let text = read(repo("packaging/dev/remove-user-services.hook"));
+    let text = read(repo("packaging/omatalk-bin/remove-user-services.hook"));
     let hook = hook("remove-user-services.hook");
 
     assert!(hook_has(&hook, "Operation", "Remove"));
@@ -209,7 +209,7 @@ fn remove_hook_runs_before_removal_and_aborts_on_failure() {
 
 #[test]
 fn restart_hook_runs_after_an_upgrade_and_never_fails_the_update() {
-    let text = read(repo("packaging/dev/restart-user-services.hook"));
+    let text = read(repo("packaging/omatalk-bin/restart-user-services.hook"));
     let hook = hook("restart-user-services.hook");
 
     assert!(hook_has(&hook, "Operation", "Upgrade"));
@@ -227,7 +227,7 @@ fn restart_hook_runs_after_an_upgrade_and_never_fails_the_update() {
 /// that systemd's user daemon-reload hook loads.
 #[test]
 fn restart_hook_is_installed_to_run_after_the_user_daemon_reload() {
-    let pkgbuild = read(repo("packaging/dev/PKGBUILD"));
+    let pkgbuild = read(repo("packaging/omatalk-bin/PKGBUILD"));
     let installed = pkgbuild
         .split_whitespace()
         .find_map(|word| {
@@ -247,7 +247,7 @@ fn restart_hook_is_installed_to_run_after_the_user_daemon_reload() {
 fn package_remove_user(app: &str, tmp: &Path) -> common::Run {
     run(
         Command::new("bash")
-            .arg(repo("packaging/dev/package-remove"))
+            .arg(repo("packaging/omatalk-bin/package-remove"))
             .args(["--user", app])
             .arg(tmp.join("home"))
             .arg(tmp.join("runtime")),
@@ -285,7 +285,7 @@ fn package_remove_and_restart_refuse_every_other_app() {
         for script in ["package-remove", "package-restart"] {
             let result = run(
                 Command::new("bash")
-                    .arg(repo(&format!("packaging/dev/{script}")))
+                    .arg(repo(&format!("packaging/omatalk-bin/{script}")))
                     .arg(app),
                 "",
             );

@@ -73,3 +73,84 @@ stage_plugin() {
     return 1
   fi
 }
+
+# Stage the recipe's inputs and run makepkg: the one build of omatalk-bin, for
+# scripts/dev-install.sh and scripts/release.sh. Leaves the package in the
+# directory $dest, and its path in PACKAGE_FILE.
+#   build_package <root> <binary> <pkgver> <dest> [source-date-epoch]
+# The package carries no trace of the builder. makepkg runs on the repo's own
+# config, whose PACKAGER and stand-in pacman keep the builder's name and its
+# installed-package list out of .BUILDINFO. makepkg restores these variables
+# from the environment over any config, so the build drops them and sets
+# PKGDEST itself.
+# The staging directory is $dest.stage, inside the caller's own temp tree, so
+# the caller's cleanup removes it even when an interrupt skips this function's.
+# Callers test this function in an `if`, which turns errexit off inside it, so
+# every step is guarded by hand.
+build_package() {
+  local root="$1"
+  local binary="$2"
+  local pkgver="$3"
+  local dest="$4"
+  local epoch="${5:-$(date +%s)}"
+  local stage="$dest.stage"
+  local built
+
+  if [ ! -f "$binary" ]; then
+    echo "missing binary $binary" >&2
+    return 1
+  fi
+
+  rm -rf "$stage"
+  if ! mkdir -p "$stage" "$dest"; then
+    echo "could not create $stage" >&2
+    return 1
+  fi
+  if ! cp "$root"/packaging/omatalk-bin/* "$stage/"; then
+    rm -rf "$stage"
+    echo "could not stage the recipe from $root/packaging/omatalk-bin" >&2
+    return 1
+  fi
+  if ! cp "$binary" "$stage/omatalk"; then
+    rm -rf "$stage"
+    echo "could not stage the binary $binary" >&2
+    return 1
+  fi
+  if ! cp "$root/systemd/omatalk.service" "$root/LICENSE" "$stage/"; then
+    rm -rf "$stage"
+    echo "could not stage the unit and LICENSE from $root" >&2
+    return 1
+  fi
+  if ! stage_plugin "$root" "$stage/plugin" "$pkgver"; then
+    rm -rf "$stage"
+    echo "could not stage the plugin" >&2
+    return 1
+  fi
+  if ! tar -cf "$stage/omarchy-plugin.tar" -C "$stage/plugin" "$PLUGIN_ID"; then
+    rm -rf "$stage"
+    echo "could not pack the plugin" >&2
+    return 1
+  fi
+
+  if ! env -C "$stage" \
+    -u PACKAGER -u PKGEXT -u SRCEXT -u CARCH -u BUILDDIR -u SRCDEST \
+    -u SRCPKGDEST -u LOGDEST -u GPGKEY \
+    SOURCE_DATE_EPOCH="$epoch" \
+    OMATALK_PKGVER="$pkgver" \
+    PKGDEST="$dest" \
+    makepkg --noprogressbar --config "$root/packaging/build/makepkg.conf"; then
+    rm -rf "$stage"
+    echo "makepkg failed" >&2
+    return 1
+  fi
+  rm -rf "$stage"
+
+  PACKAGE_FILE=""
+  for built in "$dest"/omatalk-bin-*.pkg.tar.zst; do
+    PACKAGE_FILE="$built"
+  done
+  if [ ! -f "$PACKAGE_FILE" ]; then
+    echo "makepkg built no package in $dest" >&2
+    return 1
+  fi
+}

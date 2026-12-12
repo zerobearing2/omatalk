@@ -23,6 +23,15 @@ pub fn repo(rel: &str) -> PathBuf {
 }
 
 pub fn copy_plugin(root: &Path) {
+    copy_tree(root, "plugin");
+}
+
+pub fn copy_packaging(root: &Path) {
+    copy_tree(root, "packaging");
+}
+
+/// The repo's `rel` directory, copied to `root/rel` with its file modes.
+fn copy_tree(root: &Path, rel: &str) {
     fn copy_dir(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap() {
@@ -35,7 +44,7 @@ pub fn copy_plugin(root: &Path) {
             }
         }
     }
-    copy_dir(&repo("plugin"), &root.join("plugin"));
+    copy_dir(&repo(rel), &root.join(rel));
 }
 
 pub fn read(path: impl AsRef<Path>) -> String {

@@ -47,25 +47,9 @@ cargo build --release --locked
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-cp packaging/dev/* "$work/"
-cp "${CARGO_TARGET_DIR:-$ROOT/target}/release/omatalk" "$work/omatalk"
-cp systemd/omatalk.service LICENSE "$work/"
-stage_plugin "$ROOT" "$work/stage" "$pkgver"
-tar -cf "$work/omarchy-plugin.tar" -C "$work/stage" "$PLUGIN_ID"
-
-cd "$work"
-OMATALK_PKGVER="$pkgver" PKGDEST="$work/out" makepkg --noprogressbar
-cd "$ROOT"
-
-package=""
-for built in "$work"/out/omatalk-bin-*.pkg.tar*; do
-  if [ "${built%.sig}" = "$built" ]; then
-    package="$built"
-  fi
-done
-if [ -z "$package" ]; then
-  die "makepkg built no package"
+if ! build_package "$ROOT" "${CARGO_TARGET_DIR:-$ROOT/target}/release/omatalk" "$pkgver" "$work/out"; then
+  die "could not build the package; nothing was changed"
 fi
 
-sudo pacman -U "$package"
+sudo pacman -U "$PACKAGE_FILE"
 printf 'Dev package active: omatalk-bin %s, omatalk %s\n' "$pkgver" "$(/usr/bin/omatalk version)"
