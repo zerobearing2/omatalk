@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# by-hand: the four commands the site shows for people who will not pipe to
+# bash (download, download the hash, check it, pacman -U), then omatalk setup.
+# Ends the same as fresh.
+#
+# Needs P1's release assets. Env:
+#   GUEST_VERSION      the pkgver the package carries, such as 0.12.3rc1
+#   GUEST_ASSET_BASE   the folder holding omatalk-bin-x86_64.pkg.tar.zst and its
+#                      .sha256. Default: the latest release on GitHub. For a
+#                      prerelease: .../releases/download/v0.12.3-rc.1. For a
+#                      local build: a tools/vm/serve URL.
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_VERSION
+base="${GUEST_ASSET_BASE:-https://github.com/zerobearing2/omatalk/releases/latest/download}"
+asset="omatalk-bin-x86_64.pkg.tar.zst"
+
+# The site's commands use --proto =https. A local server is plain http.
+proto="=https"
+if [[ "$base" == http://* ]]; then
+  proto="=http"
+fi
+
+seed_models
+
+step "no omatalk is installed"
+if is_installed; then
+  fail "$PKG_NAME is already installed"
+fi
+
+step "the four commands"
+work="$(mktemp -d)"
+cd "$work"
+curl --proto "$proto" -fLO "$base/$asset"
+curl --proto "$proto" -fLO "$base/$asset.sha256"
+sha256sum -c "$asset.sha256"
+sudo pacman -U --noconfirm "$asset"
+omatalk setup
+
+step "check the install"
+assert_installed "$GUEST_VERSION"

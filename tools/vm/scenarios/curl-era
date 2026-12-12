@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# curl-era: a machine that installed omatalk with the old curl installer
+# (v0.11.0) moves to the package. Half A installs 0.11.0 with its own curl
+# installer and checks that it works. Half B runs the new install.sh over it,
+# the way `omatalk upgrade` does, and checks that the package replaced it.
+#
+# Env:
+#   GUEST_CURL_ERA_URL   the old installer. Default: v0.11.0's install.sh.
+#   GUEST_INSTALL_URL    the new install.sh (needs P2). Without it, only half A
+#                        runs and the scenario exits 3, which is not a pass.
+#   GUEST_VERSION        the pkgver the new install.sh installs
+#   OMATALK_DOWNLOAD_BASE   optional, passes through to the new install.sh
+source "$(dirname "$0")/../lib.sh"
+old_url="${GUEST_CURL_ERA_URL:-https://github.com/zerobearing2/omatalk/releases/download/v0.11.0/install.sh}"
+old_unit="$HOME/.config/systemd/user/omatalk.service"
+old_bin="$HOME/.local/bin/omatalk"
+
+seed_models
+
+step "half A: install 0.11.0 with the curl installer"
+# The old installer has no OMATALK_DOWNLOAD_BASE and takes only https.
+run_install_script "$old_url"
+
+if [ ! -f "$old_bin" ]; then
+  fail "$old_bin is missing"
+fi
+if [ -L "$old_bin" ]; then
+  fail "$old_bin is a link; the plugin probes it with test -f"
+fi
+pass "binary at $old_bin"
+if [ ! -f "$old_unit" ]; then
+  fail "the curl-era unit $old_unit is missing"
+fi
+pass "unit at $old_unit"
+if is_installed; then
+  fail "$PKG_NAME is installed after a curl install"
+fi
+pass "no $PKG_NAME package"
+if ! "$old_bin" status; then
+  fail "omatalk status failed on 0.11.0"
+fi
+pass "0.11.0 omatalk status works"
+"$old_bin" version
+if ! grep -qF "$BIND_LINE" "$HOME/.config/hypr/bindings.lua"; then
+  fail "0.11.0 did not bind F8"
+fi
+pass "0.11.0 bound F8"
+if [ ! -e "$HOME/.config/omarchy/plugins/zerobearing.omatalk/.git" ]; then
+  fail "0.11.0 left no plugin git checkout"
+fi
+pass "0.11.0 plugin is a git checkout"
+old_pid="$(daemon_pid)"
+pass "the 0.11.0 Daemon runs as pid $old_pid"
+
+if [ -z "${GUEST_INSTALL_URL:-}" ]; then
+  echo
+  echo "PARTIAL: half A passed. Half B needs GUEST_INSTALL_URL (P2's install.sh)." >&2
+  exit 3
+fi
+require_env GUEST_VERSION
+
+step "half B: run the new install.sh over it"
+run_install_script "$GUEST_INSTALL_URL"
+
+step "check the migration"
+assert_installed "$GUEST_VERSION"
+if [ -e "$old_bin" ]; then
+  fail "$old_bin still exists"
+fi
+pass "~/.local/bin/omatalk is gone"
+if [ -e "$old_unit" ]; then
+  fail "the old unit $old_unit still exists"
+fi
+pass "the old unit is gone"

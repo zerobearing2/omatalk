@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Run one scenario in a fresh Omarchy guest and exit with the scenario's exit
+# code. Every run boots a throwaway machine (tools/vm/fetch gets the image),
+# waits for Hyprland, runs tools/vm/scenarios/<scenario> over SSH, and powers
+# the guest off. Output goes to the terminal and to run.log in a log directory
+# that this script prints.
+#
+#   tools/vm/run <scenario>
+#
+# Exit codes: the scenario's own. 0 is a pass, 3 is a pass of the half that
+# can run now (the scenario says what it skipped), anything else is a failure.
+#
+# Env on the host:
+#   OMATALK_VM_DIR       image and model cache (default ~/Claude/omatalk-vm)
+#   OMATALK_VM_LOG_DIR   where log directories go (default $OMATALK_VM_DIR/logs)
+#   MEM, SMP             guest memory and CPUs (default 8G and 4)
+#   QEMU_EXTRA           more qemu arguments, split on spaces
+# Env forwarded to the scenario: every GUEST_* variable and
+# OMATALK_DOWNLOAD_BASE. The scenarios document the ones they read.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+source "$ROOT/scripts/lib.sh"
+
+VM_DIR="${OMATALK_VM_DIR:-$HOME/Claude/omatalk-vm}"
+LOG_ROOT="${OMATALK_VM_LOG_DIR:-$VM_DIR/logs}"
+MODELS_DIR="$VM_DIR/models"
+
+die() {
+  echo "run: $1" >&2
+  exit 1
+}
+
+msg() {
+  echo "run: $1"
+}
+
+# The model cache is $MODELS_DIR. The guest mounts it read-only over 9p, and a
+# scenario copies it into ~/.local/share/omatalk/models. The pins come from
+# setup.sh, so the cache cannot drift from what setup checks.
+ensure_model() {
+  local file="$1"
+  local sha256="$2"
+  local base="$3"
+  if [ -f "$MODELS_DIR/$file" ]; then
+    if echo "$sha256  $MODELS_DIR/$file" | sha256sum -c --quiet >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  msg "fetching $file into the model cache"
+  rm -f "$MODELS_DIR/$file"
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --output "$MODELS_DIR/$file.part" "$base/$file"
+  mv "$MODELS_DIR/$file.part" "$MODELS_DIR/$file"
+  if ! echo "$sha256  $MODELS_DIR/$file" | sha256sum -c --quiet; then
+    rm -f "$MODELS_DIR/$file"
+    die "$file does not match the pin in setup.sh"
+  fi
+}
+
+ensure_models() {
+  local base
+  base="$(installer_pin "$ROOT/setup.sh" MODEL_BASE)"
+  mkdir -p "$MODELS_DIR"
+  ensure_model "$(installer_pin "$ROOT/setup.sh" MODEL_FILE)" \
+    "$(installer_pin "$ROOT/setup.sh" MODEL_SHA256)" "$base"
+  ensure_model "$(installer_pin "$ROOT/setup.sh" VOICES_FILE)" \
+    "$(installer_pin "$ROOT/setup.sh" VOICES_SHA256)" "$base"
+}
+
+forwarded_env() {
+  local name
+  while IFS= read -r name; do
+    case "$name" in
+      GUEST_* | OMATALK_DOWNLOAD_BASE)
+        printf 'export %s=%q\n' "$name" "${!name}"
+        ;;
+    esac
+  done < <(compgen -e)
+}
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: tools/vm/run <scenario>" >&2
+  echo "scenarios: $(ls "$HERE/scenarios" | tr '\n' ' ')" >&2
+  exit 2
+fi
+scenario="$1"
+if [[ ! "$scenario" =~ ^[a-z0-9-]+$ ]]; then
+  die "bad scenario name: $scenario"
+fi
+if [ ! -f "$HERE/scenarios/$scenario" ]; then
+  die "no scenario $HERE/scenarios/$scenario"
+fi
+
+image=""
+if [ -f "$VM_DIR/latest.json" ]; then
+  image="$(jq -r '.vm.url | split("/") | last' "$VM_DIR/latest.json")"
+fi
+if [ -z "$image" ]; then
+  die "no image index in $VM_DIR; run tools/vm/fetch"
+fi
+for file in "$image" vm-boot vmlinuz initrd cmdline; do
+  if [ ! -s "$VM_DIR/$file" ]; then
+    die "$VM_DIR/$file is missing; run tools/vm/fetch"
+  fi
+done
+
+models_fetch_s=0
+if grep -q '^# vm-needs: models' "$HERE/scenarios/$scenario"; then
+  fetch_start="$(date +%s)"
+  ensure_models
+  models_fetch_s=$(( $(date +%s) - fetch_start ))
+else
+  mkdir -p "$MODELS_DIR"
+fi
+
+log_dir="$LOG_ROOT/$(date +%Y%m%d-%H%M%S)-$scenario"
+mkdir -p "$log_dir"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+cp -r "$HERE/guest/." "$stage/"
+cp -r "$HERE/scenarios" "$stage/scenarios"
+forwarded_env > "$stage/env.sh"
+
+msg "scenario $scenario on $image"
+msg "log directory: $log_dir"
+msg "host model cache step took ${models_fetch_s}s"
+
+extra="-virtfs local,path=$MODELS_DIR,mount_tag=omatalk_models,security_model=none,readonly=on"
+start="$(date +%s)"
+set +e
+tar -c -C "$stage" . \
+  | MEM="${MEM:-8G}" SMP="${SMP:-4}" QEMU_EXTRA="$extra ${QEMU_EXTRA:-}" \
+    "$VM_DIR/vm-boot" "$VM_DIR/$image" "tar -x --one-top-level=vm; bash vm/driver $scenario" 2>&1 \
+  | tee "$log_dir/run.log"
+status="${PIPESTATUS[1]}"
+set -e
+seconds=$(( $(date +%s) - start ))
+
+printf 'scenario=%s\nexit=%s\nwall_seconds=%s\nmodels_fetch_seconds=%s\n' \
+  "$scenario" "$status" "$seconds" "$models_fetch_s" > "$log_dir/result"
+msg "scenario $scenario exited $status after ${seconds}s (log: $log_dir/run.log)"
+exit "$status"

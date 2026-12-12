@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# bad-hash: an install.sh whose stamped PKG_SHA256 has one digit changed stops
+# before pacman, exits non-zero, and never runs setup.
+#
+# Needs P2's install.sh. Env: GUEST_INSTALL_URL, OMATALK_DOWNLOAD_BASE (see
+# fresh).
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_INSTALL_URL
+
+seed_models
+
+step "corrupt the stamped hash"
+script="$(curl -fsSL "$GUEST_INSTALL_URL")"
+hash_line=""
+while IFS= read -r line; do
+  if [[ "$line" == PKG_SHA256=* ]]; then
+    hash_line="$line"
+  fi
+done <<< "$script"
+if [ -z "$hash_line" ]; then
+  fail "install.sh has no PKG_SHA256= line"
+fi
+good="$(grep -oE '[0-9a-f]{64}' <<< "$hash_line")"
+case "${good:0:1}" in
+  0)
+    bad="1${good:1}"
+    ;;
+  *)
+    bad="0${good:1}"
+    ;;
+esac
+pass "PKG_SHA256 ${good:0:12}... becomes ${bad:0:12}..."
+
+step "run the corrupted install.sh"
+before_lines="$(pacman_log_lines)"
+if bash -c "${script/"$good"/"$bad"}"; then
+  fail "the corrupted install.sh exited 0"
+fi
+pass "install.sh exited non-zero"
+
+step "check that nothing changed"
+if is_installed; then
+  fail "$PKG_NAME is installed"
+fi
+pass "$PKG_NAME is not installed"
+if [ "$(pacman_log_lines)" != "$before_lines" ]; then
+  fail "pacman ran"
+fi
+pass "pacman did nothing"
+if [ -e "$PLUGIN_LINK" ]; then
+  fail "setup ran: $PLUGIN_LINK exists"
+fi
+if systemctl --user is-enabled --quiet omatalk.service 2>/dev/null; then
+  fail "setup ran: omatalk.service is enabled"
+fi
+pass "setup did not run"

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# downgrade-refused: a newer omatalk-bin is installed. install.sh refuses and
+# changes nothing.
+#
+# Needs P2's install.sh and a local build of the package at a higher version.
+# Env:
+#   GUEST_INSTALL_URL, OMATALK_DOWNLOAD_BASE   see fresh
+#   GUEST_PKG_NEWER_URL   an omatalk-bin package file at a version above the
+#                         one install.sh installs, served by tools/vm/serve
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_INSTALL_URL GUEST_PKG_NEWER_URL
+
+seed_models
+
+step "install the newer package"
+newer="$(mktemp -d)/newer.pkg.tar.zst"
+curl -fsSL -o "$newer" "$GUEST_PKG_NEWER_URL"
+sudo pacman -U --noconfirm "$newer"
+before="$(installed_version)"
+before_lines="$(pacman_log_lines)"
+pass "installed $before"
+
+step "run install.sh"
+if run_install_script "$GUEST_INSTALL_URL"; then
+  fail "install.sh exited 0; it should refuse a downgrade"
+fi
+pass "install.sh exited non-zero"
+
+step "check that nothing changed"
+if [ "$(installed_version)" != "$before" ]; then
+  fail "pacman -Q changed from '$before' to '$(installed_version)'"
+fi
+pass "pacman -Q is still $before"
+if [ "$(pacman_log_lines)" != "$before_lines" ]; then
+  fail "pacman ran during the refusal"
+fi
+pass "pacman did nothing"

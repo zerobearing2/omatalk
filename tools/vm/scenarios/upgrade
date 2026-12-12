@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# upgrade: an older omatalk-bin is installed and running. install.sh moves it to
+# its own version, and the Daemon restarts on the new binary.
+#
+# Needs P2's install.sh and a local build of the package at a lower version.
+# Env:
+#   GUEST_INSTALL_URL, GUEST_VERSION, OMATALK_DOWNLOAD_BASE   see fresh
+#   GUEST_PKG_OLDER_URL   an omatalk-bin package file at a version below
+#                         GUEST_VERSION, served by tools/vm/serve
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_INSTALL_URL GUEST_VERSION GUEST_PKG_OLDER_URL
+
+seed_models
+
+step "install the older package and start it"
+older="$(mktemp -d)/older.pkg.tar.zst"
+curl -fsSL -o "$older" "$GUEST_PKG_OLDER_URL"
+sudo pacman -U --noconfirm "$older"
+old_version="$(installed_version)"
+omatalk setup
+old_pid="$(daemon_pid)"
+pass "$old_version runs as pid $old_pid"
+if [ "$old_version" = "$PKG_NAME $GUEST_VERSION-1" ]; then
+  fail "the older package is already $GUEST_VERSION"
+fi
+
+step "run install.sh"
+run_install_script "$GUEST_INSTALL_URL"
+
+step "check the upgrade"
+assert_installed "$GUEST_VERSION"
+new_pid="$(daemon_pid)"
+if [ "$new_pid" = "$old_pid" ]; then
+  fail "the Daemon was not restarted (still pid $old_pid)"
+fi
+pass "the Daemon restarted: pid $old_pid -> $new_pid"

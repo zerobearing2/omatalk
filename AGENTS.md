@@ -40,6 +40,12 @@ selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
   must run again.
 - `scripts/build.sh` runs from `scripts/release.sh`. Keep both build scripts
   out of the Makefile.
+- `tools/vm/` is the install test harness on Omarchy's prebuilt VM image.
+  `tools/vm/fetch` downloads the image to `~/Claude/omatalk-vm/`.
+  `tools/vm/run <scenario>` boots a fresh guest, runs `tools/vm/scenarios/<scenario>`
+  over SSH, and prints a log directory. `tools/vm/serve <dir>` serves local
+  assets to the guest at `10.0.2.2`. Each scenario's header lists the `GUEST_*`
+  variables it reads.
 
 ## Bar plugin
 

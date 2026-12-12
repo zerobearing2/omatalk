@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# fresh: a machine with no omatalk runs the install one-liner and ends up with
+# the package, a running Daemon, the plugin link, the F8 line, and working audio.
+#
+# Needs P2's install.sh. Env:
+#   GUEST_INSTALL_URL        the install.sh to run (a tools/vm/serve URL such as
+#                            http://10.0.2.2:8099/install.sh, or a release URL)
+#   GUEST_VERSION            the pkgver it installs, such as 0.12.3rc1
+#   OMATALK_DOWNLOAD_BASE    optional, passes through to install.sh
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_INSTALL_URL GUEST_VERSION
+
+step "no omatalk is installed"
+if is_installed; then
+  fail "$PKG_NAME is already installed"
+fi
+seed_models
+
+step "run install.sh"
+run_install_script "$GUEST_INSTALL_URL"
+
+step "check the install"
+assert_installed "$GUEST_VERSION"
+if [ -e "$HOME/.local/bin/omatalk" ]; then
+  fail "~/.local/bin/omatalk exists on a fresh install"
+fi
+pass "no curl-era binary"
