@@ -22,6 +22,6 @@
       "speak"
     ],
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "tray"
   }
 }
