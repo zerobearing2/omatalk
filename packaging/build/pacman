@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for pacman while makepkg builds omatalk-bin: no installed packages,
+# every dependency satisfied. See makepkg.conf.
+exit 0

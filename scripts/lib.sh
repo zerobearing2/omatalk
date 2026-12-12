@@ -73,3 +73,48 @@ stage_plugin() {
     return 1
   fi
 }
+
+# Stage the recipe's inputs and run makepkg: the one build of omatalk-bin, for
+# scripts/dev-install.sh and scripts/release.sh. Leaves the package in the
+# directory $dest, and its path in PACKAGE_FILE.
+#   build_package <root> <binary> <pkgver> <dest> [source-date-epoch]
+# The package carries no trace of the builder. makepkg runs on the repo's own
+# config, whose PACKAGER and stand-in pacman keep the builder's name and its
+# installed-package list out of .BUILDINFO.
+build_package() {
+  local root="$1"
+  local binary="$2"
+  local pkgver="$3"
+  local dest="$4"
+  local epoch="${5:-$(date +%s)}"
+  local stage
+  local built
+
+  stage="$(mktemp -d)"
+  cp "$root"/packaging/omatalk-bin/* "$stage/"
+  cp "$binary" "$stage/omatalk"
+  cp "$root/systemd/omatalk.service" "$root/LICENSE" "$stage/"
+  stage_plugin "$root" "$stage/plugin" "$pkgver"
+  tar -cf "$stage/omarchy-plugin.tar" -C "$stage/plugin" "$PLUGIN_ID"
+
+  mkdir -p "$dest"
+  if ! env -C "$stage" \
+    SOURCE_DATE_EPOCH="$epoch" \
+    OMATALK_PKGVER="$pkgver" \
+    PKGDEST="$dest" \
+    makepkg --noprogressbar --config "$root/packaging/build/makepkg.conf"; then
+    rm -rf "$stage"
+    echo "makepkg failed" >&2
+    return 1
+  fi
+  rm -rf "$stage"
+
+  PACKAGE_FILE=""
+  for built in "$dest"/omatalk-bin-*.pkg.tar.zst; do
+    PACKAGE_FILE="$built"
+  done
+  if [ ! -f "$PACKAGE_FILE" ]; then
+    echo "makepkg built no package in $dest" >&2
+    return 1
+  fi
+}
