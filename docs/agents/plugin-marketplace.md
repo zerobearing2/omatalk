@@ -18,7 +18,7 @@ gets the packaged plugin. It sends messages outside this repo, so it waits for
 the operator's go.
 
 1. In the plugin repo, commit a README that points to
-   `omarchy pkg add omatalk-bin`, then archive the repo.
+   the install one-liner in this repo's `README.md`, then archive the repo.
 2. Ask the marketplace to delist `zerobearing.omatalk`, or to mark it as
    shipped by `omatalk-bin`.
 

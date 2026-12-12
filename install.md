@@ -13,7 +13,7 @@ DONE WHEN: `pacman -Q omatalk-bin >/dev/null && test -x /usr/bin/omatalk && test
 - [ ] Run omatalk setup
 - [ ] Confirm the package, the models, and the Daemon
 
-Run these steps on the machine that should speak. Omatalk is local text to speech for Omarchy. It installs as the omatalk-bin package from GitHub Releases, and `omatalk setup` does the per-user work. Do not run the install.sh, setup.sh, or uninstall.sh in this git checkout. The binary embeds setup.sh, and Step 3 is the by-hand form of the site's install.sh.
+Run these steps on the machine that should speak. Omatalk is local text to speech for Omarchy. It installs as the omatalk-bin package from GitHub Releases, and `omatalk setup` does the per-user work. Do not run the install.sh, setup.sh, or uninstall.sh in this git checkout. The binary embeds setup.sh, and Step 3 does by hand what the site's install.sh does.
 
 ## Step 0: Check Omarchy and the user session
 
@@ -121,4 +121,4 @@ ASK_FROM="${HOME}/.local/share/omatalk-install-answer" bash -c "$(curl -fsSL htt
 
 ## Optional: Dogfood this checkout
 
-After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It does not download the models. `omatalk setup` does. `omarchy pkg drop omatalk-bin`, then Step 3 and `omatalk setup`, returns to the published package. The drop disables the unit and removes the plugin link, so setup must run again.
+After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It does not download the models. `omatalk setup` does. `omarchy pkg drop omatalk-bin`, then Step 3 and `omatalk setup`, returns to the published package.

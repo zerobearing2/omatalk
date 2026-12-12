@@ -48,7 +48,7 @@ This does not stop someone who can write to the repository's releases: they can
 replace `install.sh` too. That is the trust model of the curl install this
 replaces, and it is weaker than `omarchy pkg add`, which has OPR's review and
 signed packages. Immutable releases and a tag ruleset on `v*` limit who and
-what can change a published release. The README says OPR review is pending.
+what can change a published release.
 
 ## The exit
 
@@ -59,7 +59,7 @@ package must never sort above the version OPR ships: the same `pkgver`,
 database carries, and `pacman -Qm` lists it as foreign. Once a repository
 carries the name, `-Syu` takes it over when the repository's version is strictly
 newer (read from pacman's `sync.c`, not yet run against a real OPR package).
-Same name, same files, so the takeover needs no action from the user.
+Same name and, by P1's check, the same files, so the takeover needs no action from the user.
 
 ## Considered and rejected
 

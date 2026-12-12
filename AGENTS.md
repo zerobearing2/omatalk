@@ -47,9 +47,7 @@ Releases (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`
 - `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/omatalk-bin` as
   `omatalk-bin` at `<newest tag>.r<commits>.g<sha>` and runs
   `sudo pacman -U` on it. On a new machine, run `omatalk setup` afterwards.
-  `omarchy pkg drop omatalk-bin`, then the install one-liner, goes back. The
-  drop disables the unit and removes the plugin link, so setup
-  must run again.
+  `omarchy pkg drop omatalk-bin`, then the install one-liner, goes back.
 - `scripts/build.sh` runs from `scripts/release.sh`. Keep both build scripts
   out of the Makefile.
 - `tools/vm/` is the install test harness on Omarchy's prebuilt VM image.
@@ -174,7 +172,12 @@ Use a `release-X.Y.x` branch, so unreleased master code stays out.
 3. On the branch, run `make rc VERSION=0.9.1`, then `make release VERSION=0.9.1`.
 
 A hotfix of an old line does not take `releases/latest`, so the site and its
-install.sh dispatcher keep serving the newest line.
+install.sh dispatcher keep serving the newest line, and the one-liner never
+reaches the hotfix. Its install command is the per-tag form:
+
+```sh
+bash -c "$(curl -fsSL https://github.com/zerobearing2/omatalk/releases/download/vX.Y.Z/install.sh)"
+```
 
 ### Plugin release
 
@@ -215,9 +218,9 @@ site-only fix, run that dispatch. It deploys everything in `public/` on master.
    migrate. The plugin `readlink` must print
    `/usr/share/omatalk/omarchy-plugin/zerobearing.omatalk`. A plain directory
    there is the curl-era checkout: `omatalk setup` replaces it with the link.
-   On the GitHub route `pacman -Qm` lists `omatalk-bin`, because no sync
-   repository carries it. Once OPR does, it drops off that list. `pacman -Qi`
-   shows no repository either way.
+   On the GitHub route `pacman -Qm` lists `omatalk-bin` and
+   `pacman -Qi omatalk-bin` shows `Validated By : None`. Once OPR carries it,
+   `-Qi` shows `Signature` and the package leaves `-Qm`.
 
 2. Check each layer: the service and `omatalk status`, the socket and its
    Quickshell peer, whether the plugin is present and enabled, and QML errors in
