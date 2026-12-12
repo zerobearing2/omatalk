@@ -1,5 +1,8 @@
 #!/bin/sh
-# Serves https://<any host>/<path> from $FAKE_SITE/<path>, to -o or stdout.
+# Serves https://<any host>/<path> (or http://, which the real script allows
+# only for OMATALK_DOWNLOAD_BASE) from $FAKE_SITE/<path>, to -o or stdout.
+# FAKE_CURL_TRUNCATE=<bytes> sends only that many bytes, then fails with
+# curl's partial-transfer exit status 18.
 set -eu
 printf 'curl %s\n' "$*" >> "$FAKE_LOG"
 dest=""
@@ -10,7 +13,7 @@ while [ $# -gt 0 ]; do
       dest="$2"
       shift 2
       ;;
-    https://*)
+    https://* | http://*)
       url="$1"
       shift
       ;;
@@ -19,13 +22,21 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-src="$FAKE_SITE/${url#https://*/}"
+rest="${url#*://}"
+src="$FAKE_SITE/${rest#*/}"
 src="${src%%\?*}"
 if [ ! -f "$src" ]; then
   exit 22
+fi
+status=0
+if [ -n "${FAKE_CURL_TRUNCATE:-}" ]; then
+  status=18
+  head -c "$FAKE_CURL_TRUNCATE" "$src" > "$FAKE_STATE/partial"
+  src="$FAKE_STATE/partial"
 fi
 if [ -n "$dest" ]; then
   cp "$src" "$dest"
 else
   cat "$src"
 fi
+exit "$status"

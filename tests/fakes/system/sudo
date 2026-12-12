@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs its command as "root": the fake pacman refuses to change anything
+# without it.
+set -eu
+printf 'sudo %s\n' "$*" >> "$FAKE_LOG"
+FAKE_ROOT=1 exec "$@"

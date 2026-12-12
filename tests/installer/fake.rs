@@ -9,6 +9,7 @@ pub const RESCAN_CMD: &str = "omarchy-shell -q shell rescanPlugins";
 pub const ENABLE_CMD: &str = "omarchy plugin enable zerobearing.omatalk";
 pub const FP16: &str = "kokoro-v1.0.fp16.onnx";
 pub const SITE_URL: &str = "https://release.test";
+pub const PACKAGE: &str = "omatalk-bin-x86_64.pkg.tar.zst";
 pub const BIND_LINE: &str = r#"o.bind("F8", "Omatalk", "omatalk speak")"#;
 
 pub fn bytes(path: impl AsRef<Path>) -> Vec<u8> {
@@ -152,8 +153,74 @@ impl Fake {
         run(self.command("bash").arg(script), answer)
     }
 
+    /// The checkout's install.sh, the unreleased copy.
     pub fn install(&self, answer: &str) -> Run {
         self.bash(&repo("install.sh"), answer)
+    }
+
+    /// A copy of install.sh stamped the way scripts/release.sh stamps it, run
+    /// from a bash that reads `answer` as its stdin.
+    pub fn install_stamped(&self, version: &str, sha256: &str, answer: &str) -> Run {
+        self.bash(&self.stamped_install(version, sha256), answer)
+    }
+
+    pub fn stamped_install(&self, version: &str, sha256: &str) -> PathBuf {
+        let script = read(repo("install.sh"))
+            .replacen(
+                "VERSION=\"0.0.0-dev\"",
+                &format!("VERSION=\"{version}\""),
+                1,
+            )
+            .replacen(
+                "PKG_SHA256=\"unstamped\"",
+                &format!("PKG_SHA256=\"{sha256}\""),
+                1,
+            );
+        let path = self.path("install.sh");
+        write(&path, script);
+        path
+    }
+
+    /// Serves a fake package whose `pacman -U` installs `omatalk-bin <pkgver>`
+    /// (`0.12.3-1`) at the release URL of `version` (`0.12.3-rc.1`), and returns
+    /// its SHA-256.
+    pub fn serve_package(&self, version: &str, pkgver: &str) -> String {
+        let body = format!("omatalk-bin {pkgver}\n");
+        let url = format!("zerobearing2/omatalk/releases/download/v{version}/{PACKAGE}");
+        write(self.site(&url), &body);
+        sha256_bytes(body.as_bytes())
+    }
+
+    /// The package database says `omatalk-bin <pkgver>` is installed.
+    pub fn seed_package(&self, pkgver: &str) {
+        write(
+            self.path("state/installed"),
+            format!("omatalk-bin {pkgver}\n"),
+        );
+    }
+
+    pub fn installed_package(&self) -> Option<String> {
+        let path = self.path("state/installed");
+        path.exists().then(|| read(path).trim().to_owned())
+    }
+
+    /// The logged commands that start with one of `programs`, with the temp
+    /// directory a download lands in replaced by `<tmp>`.
+    pub fn calls(&self, programs: &[&str]) -> Vec<String> {
+        let tmp = format!("{}/", self.path("tmp").display());
+        self.commands()
+            .into_iter()
+            .filter(|l| programs.iter().any(|p| l.starts_with(&format!("{p} "))))
+            .map(|l| {
+                l.split(' ')
+                    .map(|word| match word.strip_prefix(&tmp) {
+                        Some(rest) => format!("<tmp>/{}", rest.rsplit('/').next().unwrap()),
+                        None => word.to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
     }
 
     pub fn model_requests(&self, file: &str) -> usize {
