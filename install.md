@@ -13,11 +13,11 @@ DONE WHEN: `pacman -Q omatalk-bin >/dev/null && test -x /usr/bin/omatalk && test
 - [ ] Run omatalk setup
 - [ ] Confirm the package, the models, and the Daemon
 
-Run these steps on the machine that should speak. Omatalk is local text to speech for Omarchy. It installs as the Omarchy package omatalk-bin, and `omatalk setup` does the per-user work. Do not run the install.sh, setup.sh, or uninstall.sh in this git checkout. install.sh is a migration shim for old curl installs, and the binary embeds setup.sh.
+Run these steps on the machine that should speak. Omatalk is local text to speech for Omarchy. It installs as the omatalk-bin package from GitHub Releases, and `omatalk setup` does the per-user work. Do not run the install.sh, setup.sh, or uninstall.sh in this git checkout. The binary embeds setup.sh, and Step 3 is the by-hand form of the site's install.sh.
 
 ## Step 0: Check Omarchy and the user session
 
-The Daemon is a systemd user service. The package comes from Omarchy's package repository, so the omarchy command must exist.
+The Daemon is a systemd user service. The package installs with pacman, and the omarchy command confirms this is an Omarchy machine.
 
 ```bash
 command -v omarchy
@@ -62,17 +62,21 @@ Expected: `1`. That byte is the newline. Do not write the letter n. The letter n
 
 ## Step 3: Install the package
 
-`omarchy pkg add` runs `sudo pacman -S`. If a sudo password prompt blocks the command, stop and ask the person to run it. The package installs /usr/bin/omatalk and the systemd user unit. It starts nothing.
+Download the release's package and its checksum into a new directory, check the checksum, and install the file with `sudo pacman -U`. A `pacman -U` on the URL itself fails, because pacman demands a signature file that the release does not carry. If a sudo password prompt blocks the command, stop and ask the person to run it. The package installs /usr/bin/omatalk and the systemd user unit. It starts nothing. Until Omarchy's package repository carries omatalk-bin, `omarchy pkg add omatalk-bin` does not work.
 
 ```bash
-omarchy pkg add omatalk-bin
+dir="$(mktemp -d)" && cd "$dir"
+curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst
+curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst.sha256
+sha256sum -c omatalk-bin-x86_64.pkg.tar.zst.sha256
+sudo pacman -U omatalk-bin-x86_64.pkg.tar.zst
 ```
 
 **Verify:**
 ```bash
 pacman -Q omatalk-bin && test -x /usr/bin/omatalk && echo binary
 ```
-Expected: one `omatalk-bin` version line, then `binary`.
+Expected: one `omatalk-bin` version line, then `binary`. The `sha256sum -c` line must have printed `omatalk-bin-x86_64.pkg.tar.zst: OK`. If pacman reports a missing dependency, run `omarchy update` and repeat this step.
 
 ## Step 4: Run omatalk setup
 
@@ -109,7 +113,7 @@ EXECUTE NOW: Start with Step 0. Mark TODO items complete as you go. Stop when `p
 
 ## Migrating a curl install
 
-A machine installed with the old curl command has ${HOME}/.local/bin/omatalk and ${HOME}/.config/systemd/user/omatalk.service. Run the shim once. It installs the package and runs `omatalk setup`, which deletes those files. Models, config, and the F8 binding stay. The packaged plugin replaces the old plugin checkout.
+A machine installed with the old curl command has ${HOME}/.local/bin/omatalk and ${HOME}/.config/systemd/user/omatalk.service. Run the install command once. It installs the package and runs `omatalk setup`, which deletes those files. Models, config, and the F8 binding stay. The packaged plugin replaces the old plugin checkout.
 
 ```bash
 ASK_FROM="${HOME}/.local/share/omatalk-install-answer" bash -c "$(curl -fsSL https://omatalk.zerobearing.com/install.sh)"
@@ -117,4 +121,4 @@ ASK_FROM="${HOME}/.local/share/omatalk-install-answer" bash -c "$(curl -fsSL htt
 
 ## Optional: Dogfood this checkout
 
-After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It does not download the models. `omatalk setup` does. `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup` returns to the published package. The drop disables the unit and removes the plugin link, so setup must run again.
+After Step 5 has passed, `scripts/dev-install.sh` builds this checkout as an omatalk-bin package and installs it with `sudo pacman -U`, so run it only with the person's go-ahead. It does not download the models. `omatalk setup` does. `omarchy pkg drop omatalk-bin`, then Step 3 and `omatalk setup`, returns to the published package. The drop disables the unit and removes the plugin link, so setup must run again.

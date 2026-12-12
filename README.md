@@ -6,8 +6,13 @@ and hear it read back. Speech runs on your CPU with
 at runtime. Hear every voice on the [project site](https://omatalk.zerobearing.com).
 
 ```sh
-omarchy pkg add omatalk-bin && omatalk setup
+curl -fsSL https://omatalk.zerobearing.com/install.sh | bash
 ```
+
+The command downloads the `omatalk-bin` package from the latest GitHub
+Release, checks its SHA-256, installs it with `sudo pacman -U`, and runs
+`omatalk setup`. To check the package yourself first, see
+[Install by hand](#install-by-hand).
 
 The package installs the Daemon, which does the speaking, and its systemd
 unit. `omatalk setup` does the rest for your user: it downloads the models
@@ -17,14 +22,13 @@ and `omatalk setup` links it into `~/.config/omarchy/plugins/`, replacing a
 copy you added from the Omarchy Marketplace. If F8 is taken, it prints a
 command to paste instead. `omatalk setup` is safe to run again.
 
-Installed with the old curl command? Run
-`curl -fsSL https://omatalk.zerobearing.com/install.sh | bash` once more, or
+Why not `omarchy pkg add omatalk-bin`? Omarchy's package repository (OPR) is
+still reviewing the package. Once it is in, `omarchy pkg add` and
+`omarchy update` take over.
+
+Installed with the old curl command? Run the same command once more, or
 `omatalk upgrade`. Either installs the package, removes the files the curl
 installer left, and keeps your models, config, and F8 binding.
-
-```sh
-curl -fsSL https://omatalk.zerobearing.com/install.sh | bash
-```
 
 ## Use it
 
@@ -151,11 +155,30 @@ monitor.bluez.rules = [
 ]
 ```
 
+## Install by hand
+
+The install command pipes a script into bash. To check each step yourself,
+download the package and its checksum, verify it, and install it. Run this in
+an empty directory:
+
+```sh
+curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst
+curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst.sha256
+sha256sum -c omatalk-bin-x86_64.pkg.tar.zst.sha256
+sudo pacman -U omatalk-bin-x86_64.pkg.tar.zst
+omatalk setup
+```
+
+pacman installs the package's dependencies from your sync databases. If that
+fails with a missing package, run `omarchy update` and try again.
+
 ## Upgrade and uninstall
 
-`omarchy update` upgrades the package and restarts a running Daemon on the new
-binary. The bar plugin updates with the package, so it always matches the
-Daemon. Upgrades never touch `config.toml`.
+To upgrade, run the install command again. It installs the latest release's
+package, and the package's hook restarts a running Daemon on the new binary.
+The bar plugin updates with the package, so it always matches the Daemon.
+Upgrades never touch `config.toml`. Once OPR carries `omatalk-bin`,
+`omarchy update` upgrades it with no command from you.
 
 Remove it like any other Omarchy package:
 
