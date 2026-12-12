@@ -155,7 +155,6 @@ impl Fixture {
             .arg(mode)
             .current_dir(&self.work)
             .env("VERSION", version)
-            .env("OMATALK_HOLD_LATEST", "0")
             .env_remove("CARGO_TARGET_DIR");
         cmd
     }
@@ -169,7 +168,6 @@ impl Fixture {
         cmd.arg(target)
             .arg(format!("VERSION={version}"))
             .current_dir(&self.work)
-            .env("OMATALK_HOLD_LATEST", "0")
             .env_remove("CARGO_TARGET_DIR");
         run(&mut cmd, "")
     }
@@ -744,26 +742,6 @@ fn stable_publishes_latest_from_the_master_the_last_rc_tested() {
     assert!(!create.contains(&"--latest=false"), "{create:?}");
     assert_eq!(fx.latest(), "v0.10.0");
     assert!(!result.stdout.contains("curl"), "{}", result.stdout);
-}
-
-#[test]
-fn a_held_stable_release_leaves_latest_alone() {
-    let fx = Fixture::new();
-    assert_eq!(fx.release("rc", "0.10.0").code, 0);
-
-    let mut stable = fx.script("stable", "0.10.0");
-    stable.env_remove("OMATALK_HOLD_LATEST");
-    let result = run(&mut stable, "");
-
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    assert_eq!(fx.origin_tags(), ["v0.10.0", "v0.10.0-rc.1"]);
-    let creates = fx.release_creates();
-    let create = words(creates.last().unwrap());
-    assert_eq!(&create[..4], ["gh", "release", "create", "v0.10.0"]);
-    assert!(create.contains(&"--latest=false"), "{create:?}");
-    assert!(!create.contains(&"--prerelease"), "{create:?}");
-    assert_eq!(fx.latest(), "v0.9.0");
-    assert!(result.stdout.contains("held"), "{}", result.stdout);
 }
 
 #[test]
