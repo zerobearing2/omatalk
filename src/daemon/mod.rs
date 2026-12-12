@@ -83,9 +83,9 @@ fn bind(paths: &Paths) -> Result<UnixListener, String> {
 }
 
 /// One malloc arena, set before any thread starts. With glibc's per-thread
-/// arenas, the memory floor after an unload creeps up about 7 MB per reload
-/// (to ~105 MB), because each load's threads leave their arenas behind. One
-/// arena holds it at ~55 MB, and a long Utterance is no slower.
+/// arenas, the memory floor after an unload creeps up with each reload,
+/// because each load's threads leave their arenas behind. A long Utterance
+/// is no slower on one arena.
 fn limit_malloc_arenas() {
     // SAFETY: mallopt sets a glibc parameter and touches no Rust memory.
     unsafe { libc::mallopt(libc::M_ARENA_MAX, 1) };

@@ -66,7 +66,6 @@ pub struct Config {
     /// `list sinks short`.
     pub sink_probe: Argv,
     pub wake_lead: WakeLead,
-    /// Idle time after which the Daemon unloads the model.
     pub unload_after: UnloadAfter,
     /// Pause MPRIS players that are playing when speech starts, and resume
     /// them when it ends.
@@ -296,12 +295,9 @@ pub struct UnloadAfter(Duration);
 
 impl UnloadAfter {
     pub const NEVER: UnloadAfter = UnloadAfter(Duration::ZERO);
-    /// The panel's slider ends here; a longer wait is a setting nobody needs.
     const MAX_MIN: i64 = 60;
-    /// `MAX_MIN` as the error texts spell it.
     const RANGE: &str = "an integer between 0 and 60";
 
-    /// Accepts whole minutes. Error Display is the exact stderr line.
     pub fn parse(raw: &str) -> Result<UnloadAfter, SetError> {
         raw.trim()
             .parse()
@@ -325,7 +321,6 @@ impl UnloadAfter {
         (self.0.as_secs() / 60) as i64
     }
 
-    /// Tests wait milliseconds, not minutes.
     #[cfg(test)]
     pub fn from_duration(wait: Duration) -> UnloadAfter {
         UnloadAfter(wait)

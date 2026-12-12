@@ -60,7 +60,6 @@ struct Job {
     utterance: Utterance,
     stop: StopToken,
     pcm: SyncSender<Pcm>,
-    /// The press's setting: how long the model may idle after this job.
     unload_after: Option<Duration>,
 }
 
@@ -72,11 +71,8 @@ enum Pcm {
 
 /// What the synth thread holds, from freshest to freed.
 enum Model {
-    /// Synthesized recently.
     Hot(Box<dyn Engine>),
-    /// Its arena is shrunk. Also the state at start, before any speech.
     Rested(Box<dyn Engine>),
-    /// Dropped and trimmed. The next job calls the loader first.
     Unloaded,
 }
 
@@ -144,8 +140,6 @@ fn unload(engine: Box<dyn Engine>) {
     eprintln!("model unloaded");
 }
 
-/// Runs the loader. A load error or panic fails the press that needed the
-/// model, because the synth thread has no one else to tell.
 fn reload(load: &Loader) -> Result<Box<dyn Engine>, SpeechError> {
     let started = Instant::now();
     match panic::catch_unwind(AssertUnwindSafe(load)) {
@@ -225,9 +219,8 @@ fn synth_loop(engine: Box<dyn Engine>, load: Loader, jobs: Receiver<Job>, rest_a
     }
 }
 
-/// Sends `utterance`'s audio down `pcm` until it ends, `stop` fires, or
-/// playback is gone. The engine keeps no state across jobs that a panic
-/// could corrupt, so odd input costs one Utterance, not the Daemon.
+/// The engine keeps no state across jobs that a panic could corrupt, so odd
+/// input costs one Utterance, not the Daemon.
 fn synthesize(
     engine: &mut dyn Engine,
     utterance: &Utterance,
@@ -550,7 +543,6 @@ mod tests {
         Text::new("Hello.").unwrap()
     }
 
-    /// For a Synth whose model is never unloaded.
     fn never_loads() -> Loader {
         Box::new(|| Err(LoadError("unexpected load".into())))
     }
@@ -1062,7 +1054,6 @@ mod tests {
         assert_eq!(settle(Outcome::Finished, false), Outcome::Finished);
     }
 
-    /// Counts what the synth thread does to the model.
     #[derive(Clone, Default)]
     struct Probe {
         drops: Arc<AtomicUsize>,
@@ -1110,8 +1101,6 @@ mod tests {
             Self::count(&self.loads)
         }
 
-        /// A loader whose nth call (from 0) fails as `faults[n]` says, and
-        /// builds a tracked engine otherwise.
         fn loader(&self, faults: Vec<Option<Fault>>) -> Loader {
             let probe = self.clone();
             Box::new(move || {
@@ -1124,7 +1113,6 @@ mod tests {
             })
         }
 
-        /// A synth holding a tracked engine.
         fn synth(&self, faults: Vec<Option<Fault>>, rest_after: Duration) -> Synth {
             Synth::spawn(
                 Box::new(Tracked(self.clone())),
@@ -1136,7 +1124,6 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(600);
 
-    /// One press with the model free to idle for `unload_after`.
     fn press(synth: &Synth, dir: &TempDir, unload_after: Option<Duration>) -> Outcome {
         let config = Config {
             unload_after: unload_after.map_or(UnloadAfter::NEVER, UnloadAfter::from_duration),
@@ -1257,7 +1244,6 @@ mod tests {
             unload_after: wait,
         };
         synth.jobs.send(skipped).unwrap();
-        // Jobs run in order: once this one finishes, the skipped one has passed.
         assert_eq!(press(&synth, &dir, wait), Outcome::Finished);
         assert_eq!(probe.loads(), 1);
     }
