@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 BarWidget {
@@ -92,7 +93,7 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     active: root.speaking || root.daemonUnavailable
-    activeColor: root.daemonUnavailable ? Color.urgent : Color.accent
+    activeColor: root.daemonUnavailable ? Commons.Color.urgent : Commons.Color.accent
     useActiveColor: true
     tooltipText: root.daemonUnavailable ? "Omatalk is unavailable"
       : (root.speaking ? "Omatalk is speaking" : "Omatalk")

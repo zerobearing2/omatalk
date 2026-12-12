@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 Panel {
@@ -105,7 +106,7 @@ Panel {
     visible: text !== ""
     width: parent.width
     wrapMode: Text.WordWrap
-    color: Color.urgent
+    color: Commons.Color.urgent
     font.family: Style.font.family
     font.pixelSize: Style.font.bodySmall
   }
@@ -203,13 +204,13 @@ Panel {
           title: "Omatalk"
           meta: root.statusLine
           detail: root.daemonVersion
-          foreground: Color.popups.text
+          foreground: Commons.Color.popups.text
           fontFamily: Style.font.family
 
           iconComponent: Component {
             Text {
               text: root.glyph
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.display
             }
@@ -249,7 +250,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               iconText: "󰐊"
               tooltipText: "Preview voice"
-              foreground: Color.popups.text
+              foreground: Commons.Color.popups.text
               fontFamily: Style.font.family
               bordered: true
               enabled: root.voice !== ""
@@ -275,7 +276,7 @@ Panel {
               step: 0.1
               value: root.speed
               tickCount: 16
-              tickColor: Color.popups.background
+              tickColor: Commons.Color.popups.background
               onReleased: function(v) {
                 root.speed = root.snapSpeed(v)
                 speedSetter.save(root.speed)
@@ -285,7 +286,7 @@ Panel {
             Text {
               id: speedLabel
               text: root.snapSpeed(speedSlider.liveValue).toFixed(1) + "x"
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
               width: Style.space(48)
@@ -303,7 +304,7 @@ Panel {
             width: parent.width
             label: "Pause media while speaking"
             description: "Spotify, browsers and video pause, then resume when omatalk finishes."
-            foreground: Color.popups.text
+            foreground: Commons.Color.popups.text
             fontFamily: Style.font.family
             checked: root.pauseMedia
             onClicked: {
@@ -321,7 +322,7 @@ Panel {
             Text {
               width: parent.width
               text: "Bluetooth and HDMI wake"
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
               font.bold: true
@@ -332,7 +333,7 @@ Panel {
               width: parent.width
               wrapMode: Text.WordWrap
               text: "Silence before speech so headphones don't clip the first word."
-              color: Qt.darker(Color.popups.text, 1.5)
+              color: Qt.darker(Commons.Color.popups.text, 1.5)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -352,7 +353,7 @@ Panel {
               step: root.wakeLeadStep
               value: root.wakeLeadMs
               tickCount: 5
-              tickColor: Color.popups.background
+              tickColor: Commons.Color.popups.background
               onReleased: function(v) {
                 root.wakeLeadMs = root.snapWakeLead(v)
                 wakeLeadSetter.save(root.wakeLeadMs)
@@ -363,7 +364,7 @@ Panel {
               id: wakeLeadLabelText
               objectName: "omatalkWakeLeadLabel"
               text: root.wakeLeadLabel(root.snapWakeLead(wakeLeadSlider.liveValue))
-              color: Color.popups.text
+              color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
               width: Style.space(64)
@@ -377,7 +378,7 @@ Panel {
             width: parent.width
             wrapMode: Text.WordWrap
             text: "Daemon isn't running — changes will apply once it starts."
-            color: Qt.darker(Color.popups.text, 1.3)
+            color: Qt.darker(Commons.Color.popups.text, 1.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             font.italic: true

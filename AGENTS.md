@@ -243,8 +243,14 @@ Single-context: `GLOSSARY.md` at root + `docs/adr/`. See `docs/agents/domain.md`
 `make test-plugin` runs `plugin/zerobearing.omatalk/tests/run.sh`: file checks,
 `omarchy plugin validate`, and the QML tests. The QML tests need
 `qmltestrunner` (`/usr/lib/qt6/bin/qmltestrunner`): they skip with a note when
-it is missing, and CI sets `CI` so a missing runner fails there. Run
-`make test-plugin` as well as `cargo test` for a plugin change.
+it is missing, and CI sets `CI` so a missing runner fails there. Any `QWARN`
+line fails the run, even when every test passes. Run `make test-plugin` as well
+as `cargo test` for a plugin change.
+
+Write the theme's colours as `Commons.Color`, through
+`import qs.Commons as Commons`, as the Omarchy shell does. Qt 6.12's QtQuick
+has its own `Color` singleton, and a bare `Color` resolves to it in
+`qmltestrunner`, because Qt looks up C++ types before QML singletons.
 
 ### Marketplace listing
 
