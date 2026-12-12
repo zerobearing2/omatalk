@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# vm-needs: models
+# rerun: running the same install.sh twice is a no-op the second time. It says
+# the install is up to date, runs setup again, and pacman changes nothing.
+#
+# Needs P2's install.sh. Env: GUEST_INSTALL_URL, GUEST_VERSION, and optionally
+# OMATALK_DOWNLOAD_BASE (see fresh).
+source "$(dirname "$0")/../lib.sh"
+require_env GUEST_INSTALL_URL GUEST_VERSION
+
+seed_models
+
+step "first run"
+run_install_script "$GUEST_INSTALL_URL"
+assert_installed "$GUEST_VERSION"
+
+step "second run"
+before_lines="$(pacman_log_lines)"
+output="$(mktemp)"
+run_install_script "$GUEST_INSTALL_URL" 2>&1 | tee "$output"
+if ! grep -qi 'up to date' "$output"; then
+  fail "the second run does not say it is up to date"
+fi
+pass "the second run says up to date"
+if [ "$(pacman_log_lines)" != "$before_lines" ]; then
+  fail "pacman did something on the second run"
+fi
+pass "pacman did nothing"
+assert_installed "$GUEST_VERSION"

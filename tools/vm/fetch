@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Download the Omarchy VM image and its boot files into ~/Claude/omatalk-vm/
+# (override with OMATALK_VM_DIR). Idempotent: files that already match the
+# index's sha256 are not downloaded again.
+#
+#   tools/vm/fetch
+#
+# Env: OMATALK_VM_DIR, OMATALK_VM_INDEX (default
+#      https://nightly.omarchy.org/stable/latest.json)
+set -euo pipefail
+
+VM_DIR="${OMATALK_VM_DIR:-$HOME/Claude/omatalk-vm}"
+INDEX_URL="${OMATALK_VM_INDEX:-https://nightly.omarchy.org/stable/latest.json}"
+BOOT_FILES=(vmlinuz initrd cmdline vm-boot)
+
+die() {
+  echo "fetch: $1" >&2
+  exit 1
+}
+
+msg() {
+  echo "fetch: $1"
+}
+
+download() {
+  local url="$1"
+  local dest="$2"
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --continue-at - --output "$dest" "$url"
+}
+
+# True when $1 exists and its sha256 is $2.
+has_sha256() {
+  local file="$1"
+  local want="$2"
+  if [ ! -f "$file" ]; then
+    return 1
+  fi
+  if echo "$want  $file" | sha256sum -c --quiet >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+for tool in curl jq sha256sum; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    die "$tool is required"
+  fi
+done
+
+mkdir -p "$VM_DIR"
+index="$VM_DIR/latest.json.new"
+trap 'rm -f "$index"' EXIT
+msg "reading $INDEX_URL"
+curl --fail --silent --show-error --location --proto '=https' --output "$index" "$INDEX_URL"
+
+image_url="$(jq -r '.vm.url' "$index")"
+image_sha="$(jq -r '.vm.sha256' "$index")"
+unpacked_url="$(jq -r '.vm.unpacked' "$index")"
+image="${image_url##*/}"
+if [ -z "$image_sha" ] || [ "$image_sha" = "null" ]; then
+  die "$INDEX_URL names no VM image"
+fi
+
+# A 4.9 GB hash on every run is slow, so a stamp records the last verified
+# image. It counts only while it is newer than the image file.
+stamp="$VM_DIR/$image.verified"
+image_ok=0
+if [ -f "$VM_DIR/$image" ]; then
+  if [ -f "$stamp" ]; then
+    if [ "$(cat "$stamp")" = "$image_sha" ]; then
+      if [ ! "$VM_DIR/$image" -nt "$stamp" ]; then
+        image_ok=1
+      fi
+    fi
+  fi
+fi
+if [ "$image_ok" -eq 1 ]; then
+  msg "$image is current"
+else
+  if ! has_sha256 "$VM_DIR/$image" "$image_sha"; then
+    msg "downloading $image (about 5 GB)"
+    download "$image_url" "$VM_DIR/$image.part"
+    if ! has_sha256 "$VM_DIR/$image.part" "$image_sha"; then
+      rm -f "$VM_DIR/$image.part"
+      die "$image does not match sha256 $image_sha; removed it"
+    fi
+    mv "$VM_DIR/$image.part" "$VM_DIR/$image"
+  fi
+  printf '%s\n' "$image_sha" > "$stamp"
+  msg "$image verified"
+fi
+
+# The unpacked folder carries its own SHA256SUMS. It is fetched fresh, and each
+# boot file is kept only when it matches.
+download "${unpacked_url}SHA256SUMS" "$VM_DIR/SHA256SUMS.new"
+mv -f "$VM_DIR/SHA256SUMS.new" "$VM_DIR/SHA256SUMS"
+for file in "${BOOT_FILES[@]}"; do
+  want="$(grep " ${file}\$" "$VM_DIR/SHA256SUMS" | cut -d ' ' -f 1)"
+  if [ -z "$want" ]; then
+    die "SHA256SUMS lists no $file"
+  fi
+  if has_sha256 "$VM_DIR/$file" "$want"; then
+    msg "$file is current"
+  else
+    msg "downloading $file"
+    rm -f "$VM_DIR/$file.part"
+    download "${unpacked_url}${file}" "$VM_DIR/$file.part"
+    if ! has_sha256 "$VM_DIR/$file.part" "$want"; then
+      rm -f "$VM_DIR/$file.part"
+      die "$file does not match SHA256SUMS"
+    fi
+    mv "$VM_DIR/$file.part" "$VM_DIR/$file"
+  fi
+done
+chmod +x "$VM_DIR/vm-boot"
+
+mv -f "$index" "$VM_DIR/latest.json"
+msg "ready: $VM_DIR/$image"

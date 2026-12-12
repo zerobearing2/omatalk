@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Runs inside the guest, started by tools/vm/run with the payload unpacked in
+# ~/vm. Gets the guest ready, then runs scenarios/<name> and returns its exit
+# code.
+set -euo pipefail
+
+VM_HOME="$HOME/vm"
+name="$1"
+
+msg() {
+  printf '[driver %ss] %s\n' "$SECONDS" "$1"
+}
+
+wait_for_hyprland() {
+  local attempt
+  for attempt in $(seq 1 120); do
+    if pgrep -x Hyprland >/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  msg "Hyprland did not start within 60s"
+  return 1
+}
+
+# The scenarios run from a plain SSH shell, which lacks what the desktop
+# session exports (OMARCHY_PATH, for one, which `omarchy plugin add` needs).
+# The user manager holds that environment, as KEY=value lines that are already
+# shell-quoted. Hyprland's instance signature is the name of its directory
+# under $XDG_RUNTIME_DIR/hypr.
+export_session() {
+  local sig_dir
+  local line
+  while IFS= read -r line; do
+    eval "export $line"
+  done < <(systemctl --user show-environment)
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  export WAYLAND_DISPLAY=wayland-1
+  for sig_dir in "$XDG_RUNTIME_DIR"/hypr/*; do
+    if [ -d "$sig_dir" ]; then
+      export HYPRLAND_INSTANCE_SIGNATURE="${sig_dir##*/}"
+    fi
+  done
+}
+
+# The shell answers once the bar plugin host is up, which setup needs for
+# rescanPlugins.
+wait_for_shell() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    if omarchy-shell -q shell listPlugins >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  msg "omarchy-shell did not answer within 60s"
+  return 1
+}
+
+# Guest only: the image publishes this password, and the throwaway disk dies
+# with the guest. The scripts under test call sudo with no -S, so they need a
+# password-free sudo. The host never sees this. GUEST_REAL_TTY=1 skips it, so
+# sudo asks for the password on the scenario's terminal; the driver's own sudo
+# calls then pass the password on stdin.
+enable_guest_sudo() {
+  echo omarchy | sudo -S -p '' sh -c 'echo "omarchy ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/99-vm-harness'
+}
+
+mount_models() {
+  echo omarchy | sudo -S -p '' mkdir -p /mnt/omatalk-models
+  echo omarchy | sudo -S -p '' mount -t 9p -o trans=virtio,version=9p2000.L,ro omatalk_models /mnt/omatalk-models
+}
+
+msg "waiting for Hyprland"
+wait_for_hyprland
+export_session
+msg "Hyprland is up; waiting for the shell"
+wait_for_shell
+
+cd "$VM_HOME"
+source ./env.sh
+if [ "${GUEST_REAL_TTY:-0}" = "1" ]; then
+  msg "GUEST_REAL_TTY=1: no NOPASSWD sudo, the scenario answers sudo's password prompt"
+else
+  enable_guest_sudo
+fi
+mount_models
+# Forget the password those sudo calls cached, so a scenario meets the prompt.
+sudo -k
+msg "guest ready"
+
+set +e
+bash "scenarios/$name"
+status=$?
+set -e
+msg "scenario $name exited $status"
+exit "$status"

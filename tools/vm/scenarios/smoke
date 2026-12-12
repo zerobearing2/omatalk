@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# smoke: the guest is a working Omarchy desktop, and it starts clean.
+# A marker file left by one run must not exist in the next, because each run
+# boots a new copy-on-write overlay of the image.
+source "$(dirname "$0")/../lib.sh"
+
+MARKER="$HOME/.vm-smoke-marker"
+
+step "a fresh guest has no marker from an earlier run"
+if [ -e "$MARKER" ]; then
+  fail "$MARKER exists; the guest was not fresh"
+fi
+pass "no marker file"
+date +%s > "$MARKER"
+
+step "the desktop is up"
+if ! pgrep -x Hyprland >/dev/null; then
+  fail "Hyprland is not running"
+fi
+pass "Hyprland is running"
+
+omarchy version
+if ! omarchy version >/dev/null; then
+  fail "omarchy version failed"
+fi
+pass "omarchy version"
+
+if ! state="$(systemctl --user is-system-running)"; then
+  fail "systemctl --user is $state, want running"
+fi
+pass "systemctl --user is running"
+
+step "root works in the guest"
+sudo true
+pass "sudo"
+
+step "the model cache is mounted"
+# Only that the share is mounted: this scenario does not fetch the models, so
+# the cache can be empty. The scenarios that need them check them (setup.sh
+# checks both files against its pins).
+if ! mountpoint -q /mnt/omatalk-models; then
+  fail "/mnt/omatalk-models is not a mount"
+fi
+ls -l /mnt/omatalk-models
+pass "9p share mounted"
+
+if is_installed; then
+  fail "$PKG_NAME is already installed in a fresh image"
+fi
+pass "$PKG_NAME is not installed"

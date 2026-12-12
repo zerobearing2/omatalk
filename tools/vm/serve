@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Serve a host directory to the VM guest. The guest reaches the host at
+# 10.0.2.2, so a file here is http://10.0.2.2:PORT/<file> in a scenario.
+# The server listens on 127.0.0.1 only. Stop it with Ctrl-C.
+#
+#   tools/vm/serve <dir> [port]     port defaults to 8099
+set -euo pipefail
+
+if [ "$#" -lt 1 ]; then
+  echo "usage: tools/vm/serve <dir> [port]" >&2
+  exit 2
+fi
+dir="$1"
+port="${2:-8099}"
+if [ ! -d "$dir" ]; then
+  echo "serve: $dir is not a directory" >&2
+  exit 1
+fi
+
+echo "serving $dir"
+echo "guest URL: http://10.0.2.2:$port/"
+exec python3 -m http.server "$port" --bind 127.0.0.1 --directory "$dir"
