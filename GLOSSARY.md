@@ -65,16 +65,19 @@ paragraph on its own, and writes the file only when all of it succeeds.
 _Avoid_: export, record
 
 **Package**:
-`omatalk-bin`, the Omarchy package that is the only install. pacman owns
-`/usr/bin/omatalk` and the systemd user unit. Installed with
-`omarchy pkg add omatalk-bin`, upgraded by `omarchy update`.
-_Avoid_: installer (that was the curl script), release (a tag and its tarball)
+`omatalk-bin`, the pacman package that is the only install. pacman owns
+`/usr/bin/omatalk` and the systemd user unit. Each release attaches it, and
+the site's install command downloads it and runs `pacman -U`. Rerunning that
+command upgrades it. Once OPR carries it, `omarchy pkg add omatalk-bin`
+installs it and `omarchy update` upgrades it.
+_Avoid_: installer (the script that fetches the Package), release (a tag and
+its assets)
 
 **Setup**:
 `omatalk setup`: the per-user work the Package cannot do. It fetches the
 models, enables the unit, asks before it binds F8, and links the bar plugin.
 Every step skips itself when done, so it is safe to rerun.
-_Avoid_: install (the package install is `omarchy pkg add`)
+_Avoid_: install (the Package install is a separate step before it)
 
 **Wake lead**:
 Silence played before speech when the default sink is a suspended Bluetooth or

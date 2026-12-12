@@ -114,7 +114,7 @@ fn defaults() -> serde_json::Value {
 #[test]
 fn copy_buttons_copy_the_visible_snippet() {
     let cards = copy_cards(&page());
-    assert_eq!(cards.len(), 7);
+    assert_eq!(cards.len(), 8);
     for pre in &cards {
         let text = pre.trim();
         assert!(!text.is_empty());
@@ -193,25 +193,35 @@ fn voice_buttons_match_clips_and_default() {
 fn install_commands_match_readme_and_cname() {
     let host = host();
     let plugin = "omarchy plugin add";
-    let install = "omarchy pkg add omatalk-bin && omatalk setup".to_owned();
-    let uninstall = "omarchy pkg drop omatalk-bin".to_owned();
+    let install = format!("curl -fsSL https://{host}/install.sh | bash");
+    let release = "https://github.com/zerobearing2/omatalk/releases/latest/download";
+    let package = "omatalk-bin-x86_64.pkg.tar.zst";
+    let by_hand = format!(
+        "curl --proto =https -fLO {release}/{package}\n\
+         curl --proto =https -fLO {release}/{package}.sha256\n\
+         sha256sum -c {package}.sha256\n\
+         sudo pacman -U {package}\n\
+         omatalk setup"
+    );
+    let uninstall = "omarchy pkg drop omatalk-bin";
     let cards = copy_cards(&page());
     let shown: BTreeSet<&str> = cards.iter().map(|c| c.trim()).collect();
     let readme = read(repo("README.md"));
-    for command in [&install, &uninstall] {
-        assert!(shown.contains(command.as_str()), "page lacks {command}");
-        assert!(readme.contains(command.as_str()), "README lacks {command}");
+    for command in [install.as_str(), by_hand.as_str(), uninstall] {
+        assert!(shown.contains(command), "page lacks {command}");
+        assert!(readme.contains(command), "README lacks {command}");
     }
-    assert!(!read(public("index.html")).contains(plugin));
-    assert!(!readme.contains(plugin));
-    let migrate = format!("curl -fsSL https://{host}/install.sh | bash");
-    assert!(!shown.contains(migrate.as_str()));
-    assert!(readme.contains(&migrate));
     let html = read(public("index.html"));
-    assert!(!html.contains("curl"), "the site shows no curl command");
+    assert_eq!(
+        cards.iter().filter(|c| c.trim() == install).count(),
+        2,
+        "the hero and the get-started block show the install line"
+    );
+    assert!(!html.contains(plugin));
+    assert!(!readme.contains(plugin));
     assert!(
-        html.contains("omatalk upgrade"),
-        "the site lacks the migration step"
+        !html.contains("omarchy pkg add omatalk-bin"),
+        "the site installs from GitHub until the package repository carries it"
     );
     assert!(public("install.sh").is_file());
 }

@@ -1,5 +1,10 @@
 # The Omarchy package is the only install
 
+Amended by `0010-until-opr-the-package-installs-from-github-releases.md`: until
+OPR carries `omatalk-bin`, it installs from GitHub Releases, and
+`omarchy pkg add` and `omarchy update` wait for OPR. The package itself, the
+hooks, `omatalk setup`, and the shim's migration stand.
+
 Through 0.11, Omatalk installed with a curl script. `install.sh` downloaded a
 pinned tarball into `~/.local/bin`, wrote a user unit into
 `~/.config/systemd/user`, fetched the models, and added the plugin.

@@ -30,16 +30,21 @@ integrations: no claim that Omatalk talks to any of them.
 What a neighbour cannot copy: fully local (no network calls at runtime, no
 API key, no telemetry), a warm Daemon so speech starts about a third of a
 second after the press and streams as it is synthesized, and it installs as
-an Omarchy package and updates with `omarchy update`.
+an Omarchy package (`omatalk-bin`). Until Omarchy's package repository
+carries it, rerunning the install command updates it.
 
 ## Operating Context
 
-- Install: `omarchy pkg add omatalk-bin && omatalk setup`. Setup downloads
-  the models (about 355MB), enables the service, asks before binding F8, and
-  links the bar plugin.
-- Update: `omarchy update`. Uninstall: `omarchy pkg drop omatalk-bin`.
-- Users who installed with the old curl installer run `omatalk upgrade` once;
-  the site shows no curl command.
+- Install: `curl -fsSL https://omatalk.zerobearing.com/install.sh | bash`. It
+  verifies the `omatalk-bin` package from GitHub Releases, installs it with
+  `pacman -U`, and runs `omatalk setup`. Setup downloads the models (about
+  355MB), enables the service, asks before binding F8, and links the bar
+  plugin. Once Omarchy's package repository carries the package, the install
+  is `omarchy pkg add omatalk-bin && omatalk setup`.
+- Update: rerun the install command. Once the package is in the repository:
+  `omarchy update`. Uninstall: `omarchy pkg drop omatalk-bin`.
+- Users who installed with the old curl installer run the same command once;
+  it migrates them.
 - Daily use: highlight anywhere, press F8; press again to interrupt. A
   megaphone in the Omarchy bar shows state and opens a settings panel.
 - `omatalk render` turns a script into a WAV voiceover.

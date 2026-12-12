@@ -682,9 +682,9 @@
           <span class="copy-label">copy</span>
         </button>
       </div>
-      <pre>omarchy pkg add omatalk-bin &amp;&amp; omatalk setup</pre>
+      <pre>curl -fsSL https://omatalk.zerobearing.com/install.sh | bash</pre>
     </div>
-    <p class="after">Setup downloads the voice (about 355&nbsp;MB), starts the service, asks before it binds F8, and adds the megaphone to your bar.</p>
+    <p class="after">It installs the package from GitHub Releases, then setup downloads the voice (about 355&nbsp;MB), starts the service, asks before it binds F8, and adds the megaphone to your bar.</p>
   </div>
 
   <section id="pair" aria-labelledby="pair-title">
@@ -787,7 +787,7 @@
       </div>
       <div>
         <dt>A real package</dt>
-        <dd><code class="inline-code">omatalk-bin</code> installs with <code class="inline-code">omarchy pkg add</code> and updates with <code class="inline-code">omarchy update</code>, bar plugin included.</dd>
+        <dd><code class="inline-code">omatalk-bin</code> is a pacman package with the bar plugin included. Each release attaches it to GitHub Releases, and the install line checks its hash before pacman installs it.</dd>
       </div>
     </dl>
     <p class="note">The <a href="https://github.com/zerobearing2/omatalk#readme">README</a> covers the config, troubleshooting, and <a href="https://github.com/zerobearing2/omatalk/tree/master/docs/adr">design decisions</a>.</p>
@@ -831,7 +831,7 @@
       <div class="road-col">
         <h3 class="road-head">Shipped</h3>
         <ul class="road-list">
-          <li class="done"><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6"/></svg><div><b>Omarchy package</b><span>Installs with <code class="inline-code">omarchy pkg add</code>, updates with <code class="inline-code">omarchy update</code>.</span></div></li>
+          <li class="done"><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6"/></svg><div><b>Install from GitHub</b><span>One line installs the release&rsquo;s package. Run it again to update.</span></div></li>
           <li class="done"><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6"/></svg><div><b>Bar megaphone and panel</b><span>Shows its state at a glance. Voice, speed, media pause, and wake lead are a click away.</span></div></li>
           <li class="done"><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6"/></svg><div><b>Media pause</b><span>Music and video pause while it speaks, then resume.</span></div></li>
         </ul>
@@ -839,6 +839,7 @@
       <div class="road-col">
         <h3 class="road-head">Next</h3>
         <ul class="road-list">
+          <li><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/></svg><div><b>In the Omarchy package repository</b><span>Review is pending. After that, <code class="inline-code">omarchy pkg add</code> installs it and <code class="inline-code">omarchy update</code> upgrades it.</span></div></li>
           <li><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/></svg><div><b>On-screen text</b><span>Shows the text on screen while it speaks and highlights each word as it is read.</span></div></li>
           <li><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/></svg><div><b>More languages</b><span>Kokoro has voice packs for nine languages. Omatalk speaks English only so far.</span></div></li>
           <li><svg class="road-mark" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/></svg><div><b>A lighter engine</b><span>A smaller voice (Piper or int8) for older machines.</span></div></li>
@@ -849,7 +850,7 @@
 
   <section id="start" aria-labelledby="start-title">
     <h2 id="start-title">Get it on Omarchy</h2>
-    <p class="prose">One line installs it, and <code class="inline-code">omarchy update</code> keeps it current.</p>
+    <p class="prose">One line installs it. Run the same line again to update.</p>
     <div class="code-card lead">
       <div class="cc-title">
         install on Omarchy
@@ -858,12 +859,31 @@
           <span class="copy-label">copy</span>
         </button>
       </div>
-      <pre>omarchy pkg add omatalk-bin &amp;&amp; omatalk setup</pre>
+      <pre>curl -fsSL https://omatalk.zerobearing.com/install.sh | bash</pre>
     </div>
-    <p class="after">Setup downloads the voice (about 355&nbsp;MB), starts the service, asks before it binds F8, and adds the megaphone to your bar.</p>
+    <p class="after">It installs the package from GitHub Releases, then setup downloads the voice (about 355&nbsp;MB), starts the service, asks before it binds F8, and adds the megaphone to your bar.</p>
+    <p class="note">Omarchy&rsquo;s package repository is still reviewing <code class="inline-code">omatalk-bin</code>. Once it is in, <code class="inline-code">omarchy update</code> takes over upgrades.</p>
+    <details class="fold">
+      <summary>Install by hand</summary>
+      <p class="note">Download the package and its checksum, check it, and install it yourself. This is what the line above does.</p>
+    <div class="code-card">
+      <div class="cc-title">
+        install by hand
+        <button class="copy-btn" type="button">
+          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="4.5" y="4.5" width="8" height="8" rx="1.3"/><path d="M2.5 9.5h-1a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v1" stroke-linecap="round"/></svg>
+          <span class="copy-label">copy</span>
+        </button>
+      </div>
+      <pre>curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst
+curl --proto =https -fLO https://github.com/zerobearing2/omatalk/releases/latest/download/omatalk-bin-x86_64.pkg.tar.zst.sha256
+sha256sum -c omatalk-bin-x86_64.pkg.tar.zst.sha256
+sudo pacman -U omatalk-bin-x86_64.pkg.tar.zst
+omatalk setup</pre>
+    </div>
+    </details>
     <details class="fold">
       <summary>Remove it, or move from the old installer</summary>
-      <p class="note">Run the line below to remove it. Your voice models and config stay in your home directory: delete <code class="inline-code">~/.local/share/omatalk</code> and <code class="inline-code">~/.config/omatalk</code>, and the F8 line in <code class="inline-code">~/.config/hypr/bindings.lua</code>, to remove them too. Installed Omatalk before it was a package? Run <code class="inline-code">omatalk upgrade</code> once instead.</p>
+      <p class="note">Run the line below to remove it. Your voice models and config stay in your home directory: delete <code class="inline-code">~/.local/share/omatalk</code> and <code class="inline-code">~/.config/omatalk</code>, and the F8 line in <code class="inline-code">~/.config/hypr/bindings.lua</code>, to remove them too. Installed Omatalk with the old curl command? Run the install line once. It replaces the old files and keeps your models, config, and F8 line.</p>
     <div class="code-card">
       <div class="cc-title">
         uninstall

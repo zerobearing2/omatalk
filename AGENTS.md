@@ -1,8 +1,9 @@
 # Omatalk
 
 Local text-to-speech for Omarchy: a hotkey makes the machine speak your
-selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
-`omatalk-bin` is the only install (`docs/adr/0009-the-omarchy-package-is-the-only-install.md`).
+selected text. Use the terms in `GLOSSARY.md`. The package
+`omatalk-bin` is the only install. Until OPR carries it, it installs from GitHub
+Releases (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`).
 
 ## Repository map
 
@@ -24,10 +25,17 @@ selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
   embedded in the binary. The model pins live in `setup.sh`. There is no
   `omatalk uninstall`: `omarchy pkg drop omatalk-bin` removes it, and the
   user's models, config, and F8 line stay, as with any package.
-- `install.sh` is a migration shim for curl installs, not an installer. It runs
-  `omarchy pkg add omatalk-bin` and execs `omatalk setup`. Setup itself deletes
-  the curl-era binary and unit, so either path migrates. `public/install.sh` dispatches to the latest release's copy.
-  Retire both at 1.0.
+- `install.sh` installs the package from GitHub Releases. `scripts/release.sh`
+  stamps `VERSION` and `PKG_SHA256` into the copy it uploads, and the copy on
+  master refuses to run. It downloads its own release's `omatalk-bin` package,
+  checks the SHA-256 stamped into it, runs `sudo pacman -U`, and execs
+  `omatalk setup`. It refuses to downgrade an installed newer package, and
+  skips the download when the installed version is already the release's. `OMATALK_DOWNLOAD_BASE` points it at another folder of
+  assets (plain http allowed only there), and `ASK_FROM` sets where pacman's
+  prompt reads its answers. Setup deletes the curl-era binary and unit, so a
+  curl install migrates too. `public/install.sh` dispatches to the latest
+  release's copy. When OPR carries the package, `install.sh` goes back to
+  `omarchy pkg add`. Retire both at 1.0.
 - `packaging/omatalk-bin/` is a PKGBUILD and the two alpm hooks with their
   scripts (`package-remove`, `package-restart`). The recipe in
   omacom/omarchy-pkgs carries the same hooks. A hook change lands in both.
@@ -39,9 +47,7 @@ selected text. Use the terms in `GLOSSARY.md`. The Omarchy package
 - `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/omatalk-bin` as
   `omatalk-bin` at `<newest tag>.r<commits>.g<sha>` and runs
   `sudo pacman -U` on it. On a new machine, run `omatalk setup` afterwards.
-  `omarchy pkg drop omatalk-bin && omarchy pkg add omatalk-bin && omatalk setup`
-  goes back. The drop disables the unit and removes the plugin link, so setup
-  must run again.
+  `omarchy pkg drop omatalk-bin`, then the install one-liner, goes back.
 - `scripts/build.sh` runs from `scripts/release.sh`. Keep both build scripts
   out of the Makefile.
 - `tools/vm/` is the install test harness on Omarchy's prebuilt VM image.
@@ -88,20 +94,37 @@ not an RC came first.
 
 The script builds in a temporary worktree. It sets the version, runs
 `cargo test --locked`, `make lint`, and `scripts/build.sh`, then builds the
-`omatalk-bin` package from that binary, commits `Release vTAG`, tags the commit, pushes only the tag, and runs
-`gh release create --verify-tag`. A release commit never goes on a branch.
+`omatalk-bin` package from that binary and stamps its version and SHA-256 into
+`install.sh`. It commits `Release vTAG`, tags the commit, pushes only the tag,
+and runs `gh release create --verify-tag`. A release commit never goes on a branch.
 
 Keep master's `Cargo.toml` version at `0.0.0-dev`, so a local build never claims
-to be a release. Nothing is pinned in a release commit: the tarball is the
-source of the `omatalk-bin` recipe in omacom/omarchy-pkgs, whose `pkgver` and
-tarball checksum change per release.
+to be a release. The release commit pins only `Cargo.toml`, `Cargo.lock`, and
+`install.sh`'s `VERSION` and `PKG_SHA256`, and master's `install.sh` keeps
+`0.0.0-dev` and `unstamped`. The tarball is the source of the `omatalk-bin`
+recipe in omacom/omarchy-pkgs, whose `pkgver` and tarball checksum change per
+release.
 
-A version bump needs no PR to omarchy-pkgs. OPR's `sync-upstream.yml` reads
-the recipe's GitHub Releases watch every 6 hours. When it sees a stable tag
-newer than `pkgver`, it opens `auto/sync-upstream-omatalk-bin`, which merges
-and publishes itself once its build is green. So `make release` reaches
-Omarchy users within hours, with no review. The watch skips prereleases, so
-an RC ships nothing.
+Until OPR merges `omatalk-bin` (omacom/omarchy-pkgs#3271), a release reaches
+users as its own package asset: `omatalk-bin-x86_64.pkg.tar.zst` with its
+`.sha256`, built by `scripts/release.sh`. `install.sh` downloads it and runs
+`sudo pacman -U` on the file. A remote-URL `pacman -U` fails under the default
+`SigLevel`, which wants a `.sig`, and releases are not signed. The one-liner on
+the site and README reaches the latest release through `releases/latest`, so a
+release that does not take it reaches no one while `HOLD_LATEST` is on, below
+(`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`).
+
+Once OPR merges, a version bump needs no PR to omarchy-pkgs. OPR's
+`sync-upstream.yml` reads the recipe's GitHub Releases watch every 6 hours.
+When it sees a stable tag newer than `pkgver`, it opens
+`auto/sync-upstream-omatalk-bin`, which merges and publishes itself once its
+build is green. Then `omarchy update` carries each release to users within
+hours, with no review. The watch skips prereleases, so an RC ships nothing.
+
+The release's package and OPR's must sort the same, so `omarchy update` takes
+over cleanly: the same `pkgver`, `pkgrel=1`, and never an `epoch`. pacman
+replaces an installed package with a repository's only when the repository's
+version is strictly newer.
 
 A packaging change does need a PR to omarchy-pkgs: edit
 `pkgbuilds/omatalk-bin/` and bump `pkgrel`, or make the edit in the next
@@ -127,12 +150,13 @@ users' upgrades stay on v0.11.0. Once OPR publishes, promote the release with
 switch, its test, and the `OMATALK_HOLD_LATEST=0` lines in `tests/release.rs`.
 
 The release assets are the tarball `omatalk-x86_64.tar.gz`, the package
-`omatalk-bin-x86_64.pkg.tar.zst`, a `.sha256` for each, and the shim
+`omatalk-bin-x86_64.pkg.tar.zst`, a `.sha256` for each, and the stamped
 `install.sh`. The release binary builds in an empty target dir with the
 builder's home, cargo, and worktree paths remapped, so neither asset names the
 build machine. The package's pkgver is the version, with an RC's `-rc.N` as
-`rcN`. The tarball holds the `omatalk` binary,
-`omatalk.service`, `LICENSE`, and `omarchy-plugin/zerobearing.omatalk/` with the
+`rcN`. `install.sh` as uploaded names that version and pins the package's
+SHA-256, so it installs its own release and no other. The tarball holds the
+`omatalk` binary, `omatalk.service`, `LICENSE`, and `omarchy-plugin/zerobearing.omatalk/` with the
 release version stamped into its manifest. The binary dlopens `onnxruntime-cpu` and
 `espeak-ng` only in `omatalk daemon` and `omatalk render`. The package depends
 on both.
@@ -148,7 +172,12 @@ Use a `release-X.Y.x` branch, so unreleased master code stays out.
 3. On the branch, run `make rc VERSION=0.9.1`, then `make release VERSION=0.9.1`.
 
 A hotfix of an old line does not take `releases/latest`, so the site and its
-install.sh dispatcher keep serving the newest line.
+install.sh dispatcher keep serving the newest line, and the one-liner never
+reaches the hotfix. Its install command is the per-tag form:
+
+```sh
+bash -c "$(curl -fsSL https://github.com/zerobearing2/omatalk/releases/download/vX.Y.Z/install.sh)"
+```
 
 ### Plugin release
 
@@ -185,10 +214,13 @@ site-only fix, run that dispatch. It deploys everything in `public/` on master.
    The `readlink` must print `/usr/bin/omatalk` with no `(deleted)`. A
    `(deleted)` means the Daemon still runs an old binary: run
    `systemctl --user restart omatalk.service`. The two `ls` paths are the
-   curl-era install. If either exists, run `omatalk setup` (after
-   `omarchy pkg add omatalk-bin`) to migrate. The plugin `readlink` must print
+   curl-era install. If either exists, run the install one-liner to
+   migrate. The plugin `readlink` must print
    `/usr/share/omatalk/omarchy-plugin/zerobearing.omatalk`. A plain directory
    there is the curl-era checkout: `omatalk setup` replaces it with the link.
+   On the GitHub route `pacman -Qm` lists `omatalk-bin` and
+   `pacman -Qi omatalk-bin` shows `Validated By : None`. Once OPR carries it,
+   `-Qi` shows `Signature` and the package leaves `-Qm`.
 
 2. Check each layer: the service and `omatalk status`, the socket and its
    Quickshell peer, whether the plugin is present and enabled, and QML errors in

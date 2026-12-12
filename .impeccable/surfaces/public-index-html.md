@@ -8,10 +8,11 @@ related_targets: []
 # Surface: public/index.html (site home)
 
 Mode: Persuade. Audience: Omarchy users, many already dictating with voxtype,
-superwhisper or Hex. Action: run `omarchy pkg add omatalk-bin && omatalk setup`.
-Proof: the real voice clips, played on the page. Constraints: existing theme
-(tokens, fonts, light/dark) kept by owner instruction; no curl on the page;
-copy-card snippets pinned by tests/site.rs; depth (bar states, panel, config
+superwhisper or Hex. Action: run
+`curl -fsSL https://omatalk.zerobearing.com/install.sh | bash`. Proof: the real
+voice clips, played on the page. Constraints: existing theme (tokens, fonts,
+light/dark) kept by owner instruction; the curl one-liner is the install
+command; copy-card snippets pinned by tests/site.rs; depth (bar states, panel, config
 table, troubleshooting) lives in README.
 
 ## Direction contract

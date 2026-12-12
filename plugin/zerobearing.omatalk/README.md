@@ -14,7 +14,7 @@ Daemon, and it never starts, stops, or installs it.
 ## Install
 
 ```sh
-omarchy pkg add omatalk-bin && omatalk setup
+curl -fsSL https://omatalk.zerobearing.com/install.sh | bash
 ```
 
 The package puts the plugin at
