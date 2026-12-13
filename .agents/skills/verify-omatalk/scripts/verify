@@ -18,6 +18,7 @@ usage() {
     "       verify drive-start RUN [MAX-MS]" \
     "       verify drive-first-audio RUN [MAX-MS]" \
     "       verify drive-memory RUN [CYCLES]" \
+    "       verify drive-apply-unload RUN" \
     "       verify drive-threads RUN" \
     "       verify await-status RUN WORD SECONDS" \
     "       verify pcm RUN" \
@@ -940,6 +941,96 @@ cmd_drive_memory() {
   finish_drive "$verdict" "drive-memory"
 }
 
+unloaded_count() {
+  grep -c '^model unloaded$' "$DAEMON_LOG" || true
+}
+
+# Speaks once, and fails unless the model is loaded and the Daemon idle again.
+speak_until_loaded_idle() {
+  omatalk speak -- "$SHORT_TEXT" >/dev/null &&
+    await_model loaded 30000 &&
+    await_word idle 60000
+}
+
+# A new unload_after_min takes effect at once, with no speak. Needs a seam
+# run whose Daemon has no pending unload to start (see features/lifecycle.md).
+cmd_drive_apply_unload() {
+  local run_id verdict started past_ms arm_ms before status
+  run_id=$1
+  open_drive "$run_id"
+  verdict="ok"
+  : > "$DRIVE_DIR/apply.txt"
+
+  # The model idles 3 s with unload_after_min = 0, so the next phase's 1 s wait
+  # is already past.
+  omatalk config set unload_after_min 0 >/dev/null
+  speak_until_loaded_idle || finish_drive "the first speak did not load the model" "drive-apply-unload"
+  sleep 3
+  [ "$(model_state)" = loaded ] || finish_drive "the model unloaded with unload_after_min = 0 (launch with OMATALK_TEST_MINUTE_MS=1000 and no unload_after_min)" "drive-apply-unload"
+
+  # A wait already past unloads now.
+  started=$(now_ms)
+  omatalk config set unload_after_min 1 >/dev/null
+  if await_model unloaded 5000; then
+    past_ms=$(($(now_ms) - started))
+    printf 'past_due_unload_ms %s\n' "$past_ms" >> "$DRIVE_DIR/apply.txt"
+    if [ "$past_ms" -gt 1500 ]; then
+      verdict="a wait already past unloaded after $past_ms ms, over 1500 ms"
+    fi
+  else
+    verdict="no model unloaded within 5 s of config set unload_after_min 1"
+  fi
+
+  # Armed from the last speak with no new speak: the model must go by itself,
+  # and not at once.
+  if [ "$verdict" = "ok" ]; then
+    omatalk config set unload_after_min 0 >/dev/null
+    if speak_until_loaded_idle; then
+      before=$(unloaded_count)
+      started=$(now_ms)
+      omatalk config set unload_after_min 5 >/dev/null
+      if await_model unloaded 9000; then
+        arm_ms=$(($(now_ms) - started))
+        status=$(status_word)
+        printf 'armed_unload_ms %s\nstatus_after %s\n' "$arm_ms" "$status" >> "$DRIVE_DIR/apply.txt"
+        if [ "$arm_ms" -lt 2000 ]; then
+          verdict="a 5 s wait unloaded after $arm_ms ms, under 2000 ms, as if it were already past"
+        elif [ "$(unloaded_count)" -ne "$((before + 1))" ]; then
+          verdict="expected one new model unloaded line"
+        elif [ "$status" != idle ]; then
+          verdict="status was $status after the unload, not idle"
+        fi
+      else
+        verdict="no model unloaded within 9 s of config set unload_after_min 5 with no speak"
+      fi
+    else
+      verdict="the speak before the armed unload did not load the model"
+    fi
+  fi
+
+  # 0 cancels a pending unload, and the model stays loaded.
+  if [ "$verdict" = "ok" ]; then
+    omatalk config set unload_after_min 0 >/dev/null
+    if speak_until_loaded_idle; then
+      before=$(unloaded_count)
+      omatalk config set unload_after_min 2 >/dev/null
+      omatalk config set unload_after_min 0 >/dev/null
+      sleep 4
+      printf 'cancel_unloaded_lines %s\nmodel_after_cancel %s\n' "$(($(unloaded_count) - before))" "$(model_state)" >> "$DRIVE_DIR/apply.txt"
+      if [ "$(unloaded_count)" -ne "$before" ]; then
+        verdict="the model unloaded after unload_after_min was set back to 0"
+      elif [ "$(model_state)" != loaded ]; then
+        verdict="the model is not loaded after the cancel"
+      fi
+    else
+      verdict="the speak before the cancel did not load the model"
+    fi
+  fi
+
+  grep -E '^model ' "$DAEMON_LOG" > "$DRIVE_DIR/model-lines.txt" || true
+  finish_drive "$verdict" "drive-apply-unload"
+}
+
 expand_cpus() {
   tr ',' '\n' <<< "$1" | awk -F- '{ for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'
 }
@@ -1156,6 +1247,10 @@ main() {
     drive-memory)
       need_args 2 "$@"
       cmd_drive_memory "$2" "${3:-}"
+      ;;
+    drive-apply-unload)
+      need_args 2 "$@"
+      cmd_drive_apply_unload "$2"
       ;;
     drive-threads)
       need_args 2 "$@"

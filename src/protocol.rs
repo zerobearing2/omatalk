@@ -8,7 +8,10 @@
 //! Frozen (plugin v1.2.2 depends on them): `follow`, the state words
 //! `idle`/`speaking`/`error`. Changed in 1.0 (CLI and Daemon ship together):
 //! `speak` carries an optional JSON object, so text with newlines or a
-//! leading `--voice` survives the round trip.
+//! leading `--voice` survives the round trip. Added later: `reload` tells the
+//! Daemon to re-read config.toml and replies `ok`. It is general, but only
+//! `unload_after_min` has an effect between presses, because the Daemon
+//! re-reads every other key at each press.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -35,6 +38,10 @@ pub enum Request {
     Speak(SpeakRequest),
     Stop,
     Status,
+    /// Re-read config.toml. Only `unload_after_min` has an effect between
+    /// presses, so a changed one applies at once; every other key is already
+    /// re-read at each press.
+    Reload,
 }
 
 /// `speak` with no payload is a hotkey press (the Daemon resolves the Source).
@@ -73,6 +80,7 @@ impl Request {
                 "follow" => Some(Request::Follow),
                 "stop" => Some(Request::Stop),
                 "status" => Some(Request::Status),
+                "reload" => Some(Request::Reload),
                 "speak" => Some(Request::Speak(SpeakRequest::default())),
                 _ => None,
             },
@@ -87,6 +95,7 @@ impl Request {
             Request::Follow => "follow".into(),
             Request::Stop => "stop".into(),
             Request::Status => "status".into(),
+            Request::Reload => "reload".into(),
             Request::Speak(SpeakRequest {
                 text: None,
                 voice: None,
@@ -132,9 +141,18 @@ pub const REPLY_DEADLINE: Duration = CAPTURE_TIMEOUT
 /// The CLI side: one request, one reply line. Any connect/read failure is
 /// `DaemonDown`, which the CLI turns into `daemon not running`.
 pub fn request(socket: &Path, req: &Request) -> Result<String, DaemonDown> {
+    request_within(socket, req, REPLY_DEADLINE)
+}
+
+/// `request` that gives up on the reply after `deadline`.
+pub fn request_within(
+    socket: &Path,
+    req: &Request,
+    deadline: Duration,
+) -> Result<String, DaemonDown> {
     let mut stream = UnixStream::connect(socket).map_err(|_| DaemonDown)?;
     stream
-        .set_read_timeout(Some(REPLY_DEADLINE))
+        .set_read_timeout(Some(deadline))
         .map_err(|_| DaemonDown)?;
     writeln!(stream, "{}", req.encode()).map_err(|_| DaemonDown)?;
     let mut line = String::new();
@@ -146,6 +164,10 @@ pub fn request(socket: &Path, req: &Request) -> Result<String, DaemonDown> {
     }
     Ok(line.trim_end().to_owned())
 }
+
+/// How long `config set` waits for a `reload` reply. The Daemon answers it
+/// without touching a capture or a notify.
+pub const RELOAD_DEADLINE: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
 pub struct DaemonDown;
@@ -172,6 +194,7 @@ mod tests {
             Request::Follow,
             Request::Stop,
             Request::Status,
+            Request::Reload,
             speak(None, None),
             speak(Some("line one\nline two"), None),
             speak(Some("--voice x"), None),
@@ -191,6 +214,7 @@ mod tests {
         assert_eq!(Request::Follow.encode(), "follow");
         assert_eq!(Request::Stop.encode(), "stop");
         assert_eq!(Request::Status.encode(), "status");
+        assert_eq!(Request::Reload.encode(), "reload");
         assert_eq!(speak(None, None).encode(), "speak");
         assert_eq!(
             speak(Some("Hi"), Some("af_bella")).encode(),
@@ -210,6 +234,8 @@ mod tests {
             "frobnicate",
             "status extra",
             "follow now",
+            "reload now",
+            "Reload",
             "speak not-json",
             "speak Only inline text.",
             r#"speak {"text":1}"#,

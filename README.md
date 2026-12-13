@@ -107,10 +107,12 @@ the path and the audio's length.
 ## Config
 
 The panel and `omatalk config set` save to `~/.config/omatalk/config.toml`.
-The panel sets voice, speed, media pause, and wake lead, and `config set` also
-sets `unload_after_min`. Edit the file by hand for the rest. The file does not
-exist until you set something, and every key is optional. Each press reads the
-file again, so changes apply to the next press with no restart.
+The panel sets voice, speed, media pause, wake lead, and `unload_after_min`,
+and `config set` sets the same keys. Edit the file by hand for the rest. The
+file does not exist until you set something, and every key is optional. Each
+press reads the file again, so changes apply to the next press with no restart.
+A change to `unload_after_min` through the panel or `config set` applies at
+once, with no press. A hand edit of it applies at the next press.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -153,9 +155,11 @@ to 85 MB, and the next one fell back to 55 MB, so the floor does not grow. With
 the model file evicted from the page cache first (`dd iflag=nocache`), a reload
 takes about 30 ms more. A slower disk adds more.
 
-The wait comes from the last press, or before the first press from the config
-when the Daemon started. A change applies from the next press, so it does not
-cancel an unload already due. A load that fails, for example when the model
+The wait counts from the end of the last speech, or from Daemon start when
+nothing has spoken. Changing it with the panel or `config set` applies at once:
+a new wait that has already passed unloads the model now, and 0 cancels a
+pending unload. An unloaded model stays unloaded until the next press. A hand
+edit applies at the next press. A load that fails, for example when the model
 file is gone, reports an error for that press, and the next press tries again.
 
 ## Bluetooth and HDMI audio

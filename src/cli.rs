@@ -113,6 +113,8 @@ fn joined(words: Vec<String>) -> Option<String> {
 }
 
 /// Exit codes: 0 success, 1 a reported failure (one stderr line), 2 usage.
+/// `config set` is the one command that talks to the Daemon without needing
+/// it: see `reload_daemon`.
 pub fn run(cli: Cli, paths: &Paths) -> ExitCode {
     match cli {
         Cli::Version => {
@@ -148,7 +150,10 @@ pub fn run(cli: Cli, paths: &Paths) -> ExitCode {
         Cli::Config(ConfigCommand::Set { key, value }) => {
             match Setting::parse(&paths.models, key, &value) {
                 Ok(setting) => match setting.write(&paths.config) {
-                    Ok(()) => ExitCode::SUCCESS,
+                    Ok(()) => {
+                        reload_daemon(paths);
+                        ExitCode::SUCCESS
+                    }
                     Err(e) => fail(format!("{}: {e}", paths.config.display())),
                 },
                 Err(e) => fail(e),
@@ -160,6 +165,15 @@ pub fn run(cli: Cli, paths: &Paths) -> ExitCode {
             Err(e) => fail(e),
         },
     }
+}
+
+/// Tells a running Daemon to re-read config.toml, so a changed
+/// `unload_after_min` applies at once. The value is already saved, and a
+/// Daemon that is down reads it at its next start, so no failure here changes
+/// the exit code, the output, or the desktop notify. Fire and forget: a Daemon
+/// that accepts and never replies costs `RELOAD_DEADLINE`, not a hang.
+fn reload_daemon(paths: &Paths) {
+    let _ = protocol::request_within(&paths.socket, &Request::Reload, protocol::RELOAD_DEADLINE);
 }
 
 /// One request; prints the reply. Daemon down: `daemon not running` on

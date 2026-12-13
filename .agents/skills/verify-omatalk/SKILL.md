@@ -30,7 +30,7 @@ From the repo root:
 RUN_ID=$(.agents/skills/verify-omatalk/scripts/verify launch)
 ```
 
-`OMATALK_VERIFY_CONFIG_EXTRA` is appended to the run's `config.toml` before the Daemon starts, and the Daemon reads `unload_after_min` once at start. With `OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'` and `OMATALK_TEST_MINUTE_MS=1000` in the environment, a minute is 1 s, so the memory-saver unload and reload drives take seconds.
+`OMATALK_VERIFY_CONFIG_EXTRA` is appended to the run's `config.toml` before the Daemon starts, and the Daemon reads `unload_after_min` at start. A later `config set unload_after_min` applies at once. With `OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'` and `OMATALK_TEST_MINUTE_MS=1000` in the environment, a minute is 1 s, so the memory-saver unload and reload drives take seconds.
 
 `launch` prints one line, the run id. It waits up to 90 seconds for a `model warm` line in the daemon log and `status` of `idle`. The Daemon prints `model warm` once the model is loaded and the socket is bound. There is no warm-up behind it.
 
@@ -81,7 +81,7 @@ Exit 0 means the recorded pid is alive, the socket is inside this run's instance
 .agents/skills/verify-omatalk/scripts/verify drive-panel "$RUN_ID"
 ```
 
-`drive-start`, `drive-first-audio`, `drive-memory`, and `drive-threads` are the lifecycle and perf proofs. Each states a pass predicate and writes its numbers. See `features/lifecycle.md`.
+`drive-start`, `drive-first-audio`, `drive-memory`, `drive-apply-unload`, and `drive-threads` are the lifecycle and perf proofs. Each states a pass predicate and writes its numbers. See `features/lifecycle.md`.
 
 Every drive prints the evidence directory it wrote under `evidence/drives/`, and `result.txt` there is `ok` only when its checks passed.
 
@@ -129,6 +129,7 @@ verify drive-panel RUN
 verify drive-start RUN [MAX-MS]
 verify drive-first-audio RUN [MAX-MS]
 verify drive-memory RUN [CYCLES]
+verify drive-apply-unload RUN
 verify drive-threads RUN
 verify await-status RUN WORD SECONDS
 verify pcm RUN
