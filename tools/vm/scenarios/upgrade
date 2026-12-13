@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # vm-needs: models
 # upgrade: an older omatalk-bin is installed and running. install.sh moves it to
-# its own version, and the Daemon restarts on the new binary.
+# its own version, the Daemon restarts on the new binary, and the running shell
+# restarts on the new bar plugin.
 #
 # Needs P2's install.sh and a local build of the package at a lower version.
 # Env:
@@ -28,6 +29,17 @@ if [ "$old_version" = "$PKG_NAME $GUEST_VERSION-1" ]; then
   fail "the older package is already $GUEST_VERSION"
 fi
 
+# The shell keeps the old plugin QML until it restarts: its watcher does not
+# follow the plugin link, and reloadPlugins reuses the QML it has loaded.
+shell_pid() {
+  quickshell list -a -j |
+    jq -r --arg config "$OMARCHY_PATH/shell/shell.qml" '.[] | select(.config_path == $config) | .pid'
+}
+old_shell="$(shell_pid)"
+if [ -z "$old_shell" ]; then
+  fail "no Omarchy shell is running"
+fi
+
 step "run install.sh"
 run_install_script "$GUEST_INSTALL_URL"
 
@@ -38,3 +50,20 @@ if [ "$new_pid" = "$old_pid" ]; then
   fail "the Daemon was not restarted (still pid $old_pid)"
 fi
 pass "the Daemon restarted: pid $old_pid -> $new_pid"
+
+step "check the shell restarted on the new plugin"
+new_shell=""
+for _ in $(seq 1 30); do
+  new_shell="$(shell_pid)"
+  if [ -n "$new_shell" ] && [ "$new_shell" != "$old_shell" ] && omarchy-shell shell ping >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+if [ "$new_shell" = "$old_shell" ]; then
+  fail "the shell was not restarted (still pid $old_shell); it runs the old plugin QML"
+fi
+if ! omarchy-shell shell ping >/dev/null 2>&1; then
+  fail "the restarted shell (pid $new_shell) does not answer"
+fi
+pass "the shell restarted: pid $old_shell -> $new_shell"
