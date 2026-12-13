@@ -51,6 +51,6 @@ Preconditions:
 - Voice names look like `af_heart`. `not_a_real_voice` is rejected, and so is any name the voices file does not hold.
 - Speed must be a number from 0.5 through 2.0. `fast` is rejected.
 - `config set` writes the key even at its default, and keeps the file's other lines and comments.
-- The Daemon reads `unload_after_min` at start and at each press. A new wait on an idle Daemon applies after the next press. See `lifecycle.md`.
+- `config set unload_after_min` applies at once on a running Daemon, and a hand edit applies at the next press. See `lifecycle.md`.
 - The harness sets `pause_media = false`. The real default is `true`. Setting it `true` and then speaking pauses the user's real media players over `busctl --user`. Set it back before any speech.
 - These commands under `verify run` edit the run's config file. Running `omatalk config set` yourself, without the run's `OMATALK_CONFIG`, edits `~/.config/omatalk/config.toml`.
