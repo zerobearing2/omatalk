@@ -14,6 +14,7 @@ usage() {
     "       verify drive-speak RUN [-- SPEAK-ARG...]" \
     "       verify drive-stop RUN [-- SPEAK-ARG...]" \
     "       verify drive-render RUN [-- RENDER-ARG...]" \
+    "       verify drive-panel RUN" \
     "       verify await-status RUN WORD SECONDS" \
     "       verify pcm RUN" \
     "       verify cleanup RUN" \
@@ -173,6 +174,7 @@ capture_clipboard = ["$SCRIPT", "capture-clipboard"]
 player = ["$SCRIPT", "record-pcm"]
 notify = ["$SCRIPT", "record-notify"]
 sink_probe = ["false"]
+pause_media = false
 ${OMATALK_VERIFY_CONFIG_EXTRA:-}
 EOF
   printf '%s\n' "The selection says hello from omatalk." > "$selection"
@@ -608,6 +610,153 @@ The second paragraph follows a blank line."
   printf '%s\n' "$DRIVE_DIR"
 }
 
+real_config() {
+  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/omatalk/config.toml"
+}
+
+config_mtime() {
+  if [ -e "$1" ]; then
+    stat -c %y "$1"
+  else
+    printf '%s\n' "absent"
+  fi
+}
+
+# Builds a Quickshell config dir: the shell's own modules, the plugin's Panel
+# with its KeyboardPanel swapped for CardStub and its binary for this run's,
+# and the driver shell.qml.
+panel_shell() {
+  local out shell item
+  out=$1
+  shell="${OMARCHY_PATH:-/usr/share/omarchy}/shell"
+  mkdir -p "$out"
+  for item in "$shell"/*; do
+    if [ "$(basename "$item")" != "shell.qml" ]; then
+      ln -s "$item" "$out/$(basename "$item")"
+    fi
+  done
+  sed -e 's/KeyboardPanel {/CardStub {/' \
+    -e "s#readonly property string launcherPath: \"/usr/bin/omatalk\"#readonly property string launcherPath: \"$BIN\"#" \
+    "$REPO/plugin/zerobearing.omatalk/Panel.qml" > "$out/OmatalkPanel.qml"
+  if ! grep -qF "launcherPath: \"$BIN\"" "$out/OmatalkPanel.qml"; then
+    die "drive-panel: Panel.qml no longer sets launcherPath to /usr/bin/omatalk"
+  fi
+  cp "$SCRIPT_DIR/panel/CardStub.qml" "$out/"
+  sed -e "s#@OUT@#$DRIVE_DIR#g" "$SCRIPT_DIR/panel/shell.qml.in" > "$out/shell.qml"
+}
+
+# Waits for "CHECK <name>" in the panel log, then keeps config.toml as
+# <name>.toml. An "EDIT key value" line runs `config set` the way another
+# client would.
+panel_follow() {
+  local log qs_pid seen line name
+  log=$1
+  qs_pid=$2
+  seen=0
+  while kill -0 "$qs_pid" 2>/dev/null; do
+    while IFS= read -r line; do
+      seen=$((seen + 1))
+      case "$line" in
+        "CHECK "*)
+          name=${line#CHECK }
+          cp "$CONFIG" "$DRIVE_DIR/$name.toml"
+          ;;
+        "EDIT "*)
+          # shellcheck disable=SC2086
+          omatalk config set ${line#EDIT } >>"$DRIVE_DIR/edit.txt" 2>&1
+          ;;
+      esac
+    done < <(sed -n 's/^.* qml: \(CHECK\|EDIT\) /\1 /p' "$log" | tail -n +"$((seen + 1))")
+    sleep 0.1
+  done
+}
+
+panel_expect() {
+  local file text
+  file=$1
+  text=$2
+  if ! grep -qF -- "$text" "$DRIVE_DIR/$file"; then
+    printf '%s: missing %s\n' "$file" "$text" >> "$DRIVE_DIR/failures.txt"
+  fi
+}
+
+cmd_drive_panel() {
+  local run_id real before after shell log code backup qs_pid
+  run_id=$1
+  load_run "$run_id"
+  export_run_env
+  real=$(real_config)
+  if [ -z "${OMATALK_CONFIG:-}" ] || [ "$(readlink -f "$OMATALK_CONFIG")" = "$(readlink -f "$real")" ]; then
+    die "drive-panel: refusing to start without an isolated OMATALK_CONFIG"
+  fi
+  case "$OMATALK_CONFIG" in
+    "$INSTANCE"/*) ;;
+    *) die "drive-panel: OMATALK_CONFIG is outside the run's instance directory" ;;
+  esac
+  if ! command -v quickshell >/dev/null 2>&1; then
+    die "drive-panel: quickshell is not installed"
+  fi
+  before=$(config_mtime "$real")
+  backup="$INSTANCE/config.before-panel.toml"
+  cp -a "$CONFIG" "$backup"
+  begin_drive "$run_id"
+  shell="$DRIVE_DIR/shell"
+  log="$DRIVE_DIR/quickshell.log"
+  panel_shell "$shell"
+  : > "$log"
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME='' QT_STYLE_OVERRIDE='' \
+    timeout 90 quickshell -p "$shell" --no-color >"$log" 2>&1 </dev/null &
+  qs_pid=$!
+  panel_follow "$log" "$qs_pid"
+  if wait "$qs_pid"; then
+    code=0
+  else
+    code=$?
+  fi
+  sleep 1
+  stop_status_recorder
+  cp -a "$backup" "$CONFIG"
+  after=$(config_mtime "$real")
+  printf 'before %s\nafter %s\n' "$before" "$after" > "$DRIVE_DIR/real-config-mtime.txt"
+  sed -n 's/^.* qml: STATE //p' "$log" > "$DRIVE_DIR/states.txt"
+  : > "$DRIVE_DIR/failures.txt"
+  if [ "$before" != "$after" ]; then
+    printf '%s\n' "the real config changed: $real" >> "$DRIVE_DIR/failures.txt"
+  fi
+  if [ "$code" -ne 0 ] || ! grep -q ' qml: PANEL_DONE$' "$log"; then
+    printf '%s\n' "quickshell exited $code before PANEL_DONE" >> "$DRIVE_DIR/failures.txt"
+  fi
+  if grep -E 'OmatalkPanel\.qml|shell\.qml|CardStub\.qml' "$log" | grep -qE 'WARN|ERROR|Error'; then
+    printf '%s\n' "QML warnings from the panel (see quickshell.log)" >> "$DRIVE_DIR/failures.txt"
+  fi
+  panel_expect states.txt "initial toggle=false controls=false unload=0"
+  panel_expect states.txt "unload-on toggle=true controls=true unload=5 label=5 min"
+  panel_expect states.txt "unload-30 toggle=true controls=true unload=30 label=30 min"
+  panel_expect states.txt "unload-off toggle=false controls=false unload=0"
+  panel_expect states.txt "reopened toggle=true controls=true unload=17 label=17 min"
+  panel_expect states.txt "speed-1.7 toggle=true controls=true unload=17 label=17 min speed=1.7"
+  panel_expect states.txt "wake=1250 ms"
+  panel_expect states.txt "pause-on toggle=true controls=true unload=17 label=17 min speed=1.7 wake=1250 ms pause=true"
+  panel_expect states.txt "voice=af_bella"
+  panel_expect unload-on.toml "unload_after_min = 5"
+  panel_expect unload-30.toml "unload_after_min = 30"
+  panel_expect unload-off.toml "unload_after_min = 0"
+  panel_expect reopened.toml "unload_after_min = 17"
+  panel_expect speed-1.7.toml "speed = 1.7"
+  panel_expect wake-1250.toml "wake_lead_ms = 1250"
+  panel_expect pause-on.toml "pause_media = true"
+  panel_expect voice-bella.toml 'voice = "af_bella"'
+  if ! write_pcm_report "$DRIVE_DIR/pcm.txt"; then
+    printf '%s\n' "the voice preview produced no audio" >> "$DRIVE_DIR/failures.txt"
+  fi
+  copy_pcm "$DRIVE_DIR/pcm"
+  if [ -s "$DRIVE_DIR/failures.txt" ]; then
+    fail_drive "fail: see failures.txt" "drive-panel: $(head -1 "$DRIVE_DIR/failures.txt") (see $DRIVE_DIR)"
+  fi
+  printf '%s\n' "ok" > "$DRIVE_DIR/result.txt"
+  printf '%s\n' "$DRIVE_DIR"
+}
+
 cmd_await_status() {
   local run_id want seconds i word
   run_id=$1
@@ -763,6 +912,10 @@ main() {
       need_args 2 "$@"
       shift
       cmd_drive_render "$@"
+      ;;
+    drive-panel)
+      need_args 2 "$@"
+      cmd_drive_panel "$2"
       ;;
     await-status)
       need_args 4 "$@"
