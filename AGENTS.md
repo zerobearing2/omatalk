@@ -40,9 +40,15 @@ Releases (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`
   scripts (`package-remove`, `package-restart`). The recipe in
   omacom/omarchy-pkgs carries the same hooks. A hook change lands in both.
   `package-remove` also deletes each user's plugin link, but only a link into
-  `/usr/share/omatalk/`. `build_package` in `scripts/lib.sh` stages it and runs
-  `makepkg` for both `scripts/dev-install.sh` and `scripts/release.sh`, on the
-  `makepkg.conf` and stand-in `pacman` in `packaging/build/`, so a package
+  `/usr/share/omatalk/`. After an upgrade, `package-restart` restarts the
+  Omarchy shell for each user whose running shell answers and whose plugin
+  link points into `/usr/share/omatalk/`, because the shell's watcher does not
+  follow the link and its `reloadPlugins` keeps the old QML. The hooks run as
+  root, which has no `OMARCHY_PATH`, so they take a plain absolute one from the
+  user's manager environment, else `/usr/share/omarchy`. `build_package` in
+  `scripts/lib.sh` stages `packaging/omatalk-bin/` and runs `makepkg` for both
+  `scripts/dev-install.sh` and `scripts/release.sh`, on the `makepkg.conf` and
+  stand-in `pacman` in `packaging/build/`, so a package
   carries no builder's packager or installed-package list.
 - `scripts/dev-install.sh` dogfoods this checkout: it builds `packaging/omatalk-bin` as
   `omatalk-bin` at `<newest tag>.r<commits>.g<sha>` and runs
@@ -75,7 +81,9 @@ packaged directory, rescans, and enables it. A curl-era git checkout there is
 deleted first, then the shell restarts, because a rescan does not reconnect a
 replaced widget. Edit the QML in place, then
 `ln -sfn $PWD/plugin/zerobearing.omatalk ~/.config/omarchy/plugins/zerobearing.omatalk`
-and `omarchy-shell -q shell rescanPlugins` to try a change before packaging.
+and `omarchy restart shell` to try a change before packaging. `reloadPlugins`
+keeps the QML the shell has loaded, so a restart is the reliable way to load an
+edit.
 
 Write theme colors as `Commons.Color`, with `import qs.Commons as Commons`
 beside `import qs.Commons`, as the Omarchy shell does. Qt 6.12's QtQuick has its
