@@ -1,4 +1,8 @@
 #!/bin/sh
+# Log lines end in ` OMARCHY_PATH=<value>`, so a test sees which tree a caller named.
 set -eu
-printf 'omarchy-shell %s\n' "$*" >> "$FAKE_LOG"
-exit "${FAKE_RESCAN_STATUS:-0}"
+printf 'omarchy-shell %s OMARCHY_PATH=%s\n' "$*" "${OMARCHY_PATH-}" >> "$FAKE_LOG"
+if [ -n "${FAKE_SHELL_ERROR-}" ]; then
+  printf '%s\n' "$FAKE_SHELL_ERROR" >&2
+  exit 1
+fi

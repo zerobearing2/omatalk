@@ -244,7 +244,7 @@ impl Fake {
         let fake_bin = self.path("bin");
         std::fs::remove_file(fake_bin.join("omarchy")).unwrap();
         std::fs::remove_file(fake_bin.join("omarchy-shell")).unwrap();
-        let tools = [
+        self.isolated_path(&[
             "tar",
             "sha256sum",
             "mkdir",
@@ -263,16 +263,7 @@ impl Fake {
             "ln",
             "readlink",
             "dirname",
-        ];
-        for tool in tools {
-            let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                .map(|dir| dir.join(tool))
-                .find(|p| p.is_file());
-            if let Some(src) = found {
-                std::os::unix::fs::symlink(src, fake_bin.join(tool)).unwrap();
-            }
-        }
-        self.set("PATH", fake_bin);
+        ]);
     }
 
     pub fn seed_checkout_plugin(&self) {

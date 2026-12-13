@@ -70,6 +70,20 @@ impl System {
         self.env.push((name.to_owned(), value.as_ref().to_owned()));
     }
 
+    /// PATH becomes the stubs plus only `tools` from the real PATH, so no other
+    /// real command, an omarchy one above all, is in reach.
+    pub fn isolated_path(&mut self, tools: &[&str]) {
+        let bin = self.path("bin");
+        for tool in tools {
+            let src = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join(tool))
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| panic!("{tool} is not on PATH"));
+            std::os::unix::fs::symlink(src, bin.join(tool)).unwrap();
+        }
+        self.set("PATH", bin);
+    }
+
     pub fn env(&self) -> impl Iterator<Item = (&str, &OsStr)> {
         self.env.iter().map(|(k, v)| (k.as_str(), v.as_os_str()))
     }
@@ -88,6 +102,11 @@ impl System {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Whether a stubbed command ran with exactly these args: the whole line.
+    pub fn logged_line(&self, line: &str) -> bool {
+        self.commands().iter().any(|l| l == line)
     }
 
     pub fn logged(&self, text: &str) -> bool {

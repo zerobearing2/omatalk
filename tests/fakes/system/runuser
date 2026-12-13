@@ -1,0 +1,11 @@
+#!/bin/sh
+# runuser -u <account> -- <command>: runs the command as the current user.
+printf 'runuser %s\n' "$2" >> "$FAKE_LOG"
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+  shift
+done
+if [ "$#" -eq 0 ]; then
+  exit 2
+fi
+shift
+exec "$@"
