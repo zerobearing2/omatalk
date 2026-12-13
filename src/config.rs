@@ -25,6 +25,10 @@ pub struct Paths {
     /// `OMATALK_TEST_FAKE_ENGINE` set: the Daemon skips model, lexicon, and
     /// dlopen, and synthesizes silence. The black-box tests' seam.
     pub fake_engine: bool,
+    /// `OMATALK_TEST_MINUTE_MS`, a positive integer: how long the Daemon counts
+    /// one minute of `unload_after_min`, so lifecycle tests wait milliseconds.
+    /// Anything else leaves the real 60 s, as for the fake-engine seam.
+    pub minute: Duration,
 }
 
 impl Paths {
@@ -45,6 +49,10 @@ impl Paths {
             models: var("OMATALK_MODELS")
                 .unwrap_or_else(|| home.join(".local/share/omatalk/models")),
             fake_engine: var("OMATALK_TEST_FAKE_ENGINE").is_some(),
+            minute: var("OMATALK_TEST_MINUTE_MS")
+                .and_then(|ms| ms.to_str()?.parse().ok())
+                .filter(|&ms| ms > 0)
+                .map_or(UnloadAfter::MINUTE, Duration::from_millis),
         }
     }
 }
@@ -291,12 +299,23 @@ impl WakeLead {
 /// Minutes of idle time after which the Daemon unloads the model, 0 to
 /// `UnloadAfter::MAX_MIN` whole minutes. Zero never unloads.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UnloadAfter(Duration);
+pub struct UnloadAfter {
+    min: i64,
+    minute: Duration,
+}
 
 impl UnloadAfter {
-    pub const NEVER: UnloadAfter = UnloadAfter(Duration::ZERO);
+    pub const NEVER: UnloadAfter = UnloadAfter::whole(0);
+    const MINUTE: Duration = Duration::from_secs(60);
     const MAX_MIN: i64 = 60;
     const RANGE: &str = "an integer between 0 and 60";
+
+    const fn whole(min: i64) -> UnloadAfter {
+        UnloadAfter {
+            min,
+            minute: UnloadAfter::MINUTE,
+        }
+    }
 
     pub fn parse(raw: &str) -> Result<UnloadAfter, SetError> {
         raw.trim()
@@ -309,16 +328,22 @@ impl UnloadAfter {
     fn new(min: i64) -> Option<UnloadAfter> {
         (0..=Self::MAX_MIN)
             .contains(&min)
-            .then(|| UnloadAfter(Duration::from_secs(min as u64 * 60)))
+            .then(|| UnloadAfter::whole(min))
+    }
+
+    /// Counts each minute as `minute` (`Paths::minute`). The Daemon applies
+    /// it wherever it reads the config.
+    pub fn with_minute(self, minute: Duration) -> UnloadAfter {
+        UnloadAfter { minute, ..self }
     }
 
     /// `None` when the model never unloads.
     pub fn get(self) -> Option<Duration> {
-        (!self.0.is_zero()).then_some(self.0)
+        (self.min > 0).then(|| self.minute * self.min as u32)
     }
 
     fn minutes(self) -> i64 {
-        (self.0.as_secs() / 60) as i64
+        self.min
     }
 }
 
@@ -618,6 +643,21 @@ mod tests {
             let config = Config::load(&path).unwrap();
             assert_eq!(config.unload_after.get(), want.map(Duration::from_secs));
         }
+    }
+
+    #[test]
+    fn with_minute_rescales_the_wait_and_keeps_the_config_value() {
+        let wait = UnloadAfter::parse("3")
+            .unwrap()
+            .with_minute(Duration::from_millis(200));
+        assert_eq!(wait.get(), Some(Duration::from_millis(600)));
+        assert_eq!(wait.minutes(), 3);
+        assert_eq!(
+            UnloadAfter::NEVER
+                .with_minute(Duration::from_millis(200))
+                .get(),
+            None
+        );
     }
 
     #[test]

@@ -173,6 +173,7 @@ capture_clipboard = ["$SCRIPT", "capture-clipboard"]
 player = ["$SCRIPT", "record-pcm"]
 notify = ["$SCRIPT", "record-notify"]
 sink_probe = ["false"]
+${OMATALK_VERIFY_CONFIG_EXTRA:-}
 EOF
   printf '%s\n' "The selection says hello from omatalk." > "$selection"
   printf '%s\n' "The clipboard says hello from omatalk." > "$clipboard"
