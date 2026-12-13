@@ -15,8 +15,8 @@
 #                             /dev/tty; without one, pacman runs --noconfirm)
 set -euo pipefail
 
-VERSION="0.0.0-dev"
-PKG_SHA256="unstamped"
+VERSION="0.13.0-rc.2"
+PKG_SHA256="852ecd0d4367d4ed30cbfe3616fffdd5f1e5cb6b480a07d68b67d69201c8b1b0"
 
 REPO="zerobearing2/omatalk"
 PACKAGE="omatalk-bin-x86_64.pkg.tar.zst"
