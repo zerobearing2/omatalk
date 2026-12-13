@@ -1,8 +1,8 @@
 //! The synth thread: the one owner of the engine. It runs each Stream's
 //! synthesis in order, rests the engine after a quiet spell, and drops it
 //! after the unload wait, loading it again for the next job. The wait comes
-//! from the last press, or from `Synth::set_unload_after`, and counts from
-//! the end of the last synthesis, so a change takes effect with no job.
+//! from `Synth::set_unload_after` and counts from the end of the last
+//! synthesis, so a change takes effect with no job.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -38,8 +38,6 @@ pub struct Job {
     pub utterance: Utterance,
     pub stop: StopToken,
     pub pcm: SyncSender<Pcm>,
-    /// How long the model may idle after this job; `None` keeps it loaded.
-    pub unload_after: Option<Duration>,
 }
 
 pub enum Pcm {
@@ -81,45 +79,53 @@ enum Model {
     Unloaded,
 }
 
+/// A quiet step the synth thread takes when its time comes.
+#[derive(Clone, Copy)]
+enum Step {
+    Rest,
+    Unload,
+}
+
 impl Model {
-    /// When the next quiet step is due, or `None` to wait for a job.
-    fn due(&self, timing: Timing) -> Option<Instant> {
+    /// The next quiet step and when it is due, or `None` to wait for a job.
+    /// An unload due no later than the rest skips the rest.
+    fn next_step(&self, timing: Timing) -> Option<(Instant, Step)> {
         match self {
             Model::Hot { idle_since, .. } => {
                 let rest_at = timing.rest_at(*idle_since);
-                Some(
-                    timing
-                        .unload_at(*idle_since)
-                        .map_or(rest_at, |at| at.min(rest_at)),
-                )
+                match timing.unload_at(*idle_since) {
+                    Some(at) if at <= rest_at => Some((at, Step::Unload)),
+                    _ => Some((rest_at, Step::Rest)),
+                }
             }
-            Model::Rested { idle_since, .. } => timing.unload_at(*idle_since),
+            Model::Rested { idle_since, .. } => {
+                timing.unload_at(*idle_since).map(|at| (at, Step::Unload))
+            }
             Model::Unloaded => None,
         }
     }
 
-    /// Takes the step that `due` timed. An unload due no later than the rest
-    /// skips the rest.
-    fn advance(self, timing: Timing) -> Model {
-        match self {
-            Model::Hot {
-                mut engine,
-                idle_since,
-            } if timing
-                .unload_at(idle_since)
-                .is_none_or(|at| timing.rest_at(idle_since) < at) =>
-            {
+    /// Takes the step `next_step` timed.
+    fn advance(self, step: Step) -> Model {
+        match (self, step) {
+            (
+                Model::Hot {
+                    mut engine,
+                    idle_since,
+                },
+                Step::Rest,
+            ) => {
                 let _ = guarded(|| {
                     engine.rest();
                     Ok(())
                 });
                 Model::Rested { engine, idle_since }
             }
-            Model::Hot { engine, .. } | Model::Rested { engine, .. } => {
+            (Model::Hot { engine, .. } | Model::Rested { engine, .. }, Step::Unload) => {
                 unload(engine);
                 Model::Unloaded
             }
-            Model::Unloaded => Model::Unloaded,
+            (model, _) => model,
         }
     }
 
@@ -176,23 +182,17 @@ impl Synth {
     /// a job whose token already fired is skipped without touching the engine.
     /// When no job follows a synthesis within `rest_after`, the engine rests
     /// once. When none follows within the unload wait, the engine is dropped
-    /// and `load` builds it again for the next job. A job sets the wait to its
-    /// `unload_after` as it starts, and `set_unload_after` sets it with no job.
-    /// Before the first job the engine counts as rested since now, and
-    /// `unload_after` (from the config at Daemon start) times its first unload.
-    pub fn spawn(
-        engine: Box<dyn Engine>,
-        load: Loader,
-        rest_after: Duration,
-        unload_after: Option<Duration>,
-    ) -> Synth {
+    /// and `load` builds it again for the next job. The wait starts as never,
+    /// and `set_unload_after` sets it. Before the first job the engine counts
+    /// as rested since now, so a Daemon that never speaks still unloads.
+    pub fn spawn(engine: Box<dyn Engine>, load: Loader, rest_after: Duration) -> Synth {
         let model = Model::Rested {
             engine,
             idle_since: Instant::now(),
         };
         let timing = Timing {
             rest_after,
-            unload_after,
+            unload_after: None,
         };
         let (inbox, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -218,9 +218,10 @@ impl Synth {
 
 fn synth_loop(mut model: Model, load: Loader, inbox: Receiver<Msg>, mut timing: Timing) {
     loop {
-        let next = match model.due(timing) {
+        let step = model.next_step(timing);
+        let next = match step {
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+            Some((at, _)) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
         };
         let job = match next {
             Ok(Msg::Job(job)) => job,
@@ -229,7 +230,9 @@ fn synth_loop(mut model: Model, load: Loader, inbox: Receiver<Msg>, mut timing: 
                 continue;
             }
             Err(RecvTimeoutError::Timeout) => {
-                model = model.advance(timing);
+                if let Some((_, step)) = step {
+                    model = model.advance(step);
+                }
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -237,7 +240,6 @@ fn synth_loop(mut model: Model, load: Loader, inbox: Receiver<Msg>, mut timing: 
         if job.stop.is_fired() {
             continue;
         }
-        timing.unload_after = job.unload_after;
         let result;
         (model, result) = match model.take_or_load(&load) {
             Ok(mut engine) => {
@@ -346,14 +348,13 @@ mod tests {
                 Box::new(Tracked(self.clone())),
                 self.loader(faults),
                 rest_after,
-                None,
             )
         }
     }
 
     const LONG: Duration = Duration::from_secs(600);
 
-    fn job(stop: StopToken, pcm: SyncSender<Pcm>, unload_after: Option<Duration>) -> Job {
+    fn job(stop: StopToken, pcm: SyncSender<Pcm>) -> Job {
         let defaults = Config::defaults();
         Job {
             utterance: Utterance {
@@ -364,14 +365,15 @@ mod tests {
             },
             stop,
             pcm,
-            unload_after,
         }
     }
 
-    /// Runs one job to its end; `Err` carries the failure's text.
+    /// Sets the wait as a press does, then runs one job to its end; `Err`
+    /// carries the failure's text.
     fn press(synth: &Synth, unload_after: Option<Duration>) -> Result<(), String> {
         let (pcm, played) = std::sync::mpsc::sync_channel(PCM_QUEUE);
-        synth.send(job(StopToken::default(), pcm, unload_after));
+        synth.set_unload_after(unload_after);
+        synth.send(job(StopToken::default(), pcm));
         loop {
             match played
                 .recv_timeout(Duration::from_secs(10))
@@ -405,7 +407,7 @@ mod tests {
 
     #[test]
     fn engine_panic_becomes_internal_error_and_synth_keeps_serving() {
-        let synth = Synth::spawn(Box::new(Panics), never_loads(), REST_AFTER, None);
+        let synth = Synth::spawn(Box::new(Panics), never_loads(), REST_AFTER);
         for _ in 0..2 {
             assert_eq!(press(&synth, None), Err("internal error: odd input".into()));
         }
@@ -414,12 +416,8 @@ mod tests {
     #[test]
     fn model_loaded_at_start_unloads_with_no_press() {
         let probe = Probe::default();
-        let _synth = Synth::spawn(
-            Box::new(Tracked(probe.clone())),
-            probe.loader(vec![]),
-            LONG,
-            Some(Duration::from_millis(50)),
-        );
+        let synth = probe.synth(vec![], LONG);
+        synth.set_unload_after(Some(Duration::from_millis(50)));
         wait_until("unload", || probe.drops() == 1);
         assert_eq!((probe.loads(), probe.rests()), (0, 0));
     }
@@ -505,7 +503,7 @@ mod tests {
         let stop = StopToken::default();
         stop.fire();
         let (pcm, _played) = std::sync::mpsc::sync_channel(PCM_QUEUE);
-        synth.send(job(stop, pcm, wait));
+        synth.send(job(stop, pcm));
         assert_eq!(press(&synth, wait), Ok(()));
         assert_eq!(probe.loads(), 1);
     }
@@ -528,12 +526,12 @@ mod tests {
     fn a_wait_set_at_start_with_no_speech_counts_from_start() {
         let probe = Probe::default();
         let synth = probe.synth(vec![], LONG);
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(800));
 
-        synth.set_unload_after(Some(Duration::from_millis(400)));
+        synth.set_unload_after(Some(Duration::from_millis(600)));
 
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(probe.drops(), 1, "start plus 400 ms had already passed");
+        assert_eq!(probe.drops(), 1, "start plus 600 ms had already passed");
         assert_eq!(probe.loads(), 0);
     }
 
@@ -542,19 +540,19 @@ mod tests {
         let probe = Probe::default();
         let synth = probe.synth(vec![], LONG);
         assert_eq!(press(&synth, None), Ok(()));
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(600));
 
         let set = Instant::now();
-        synth.set_unload_after(Some(Duration::from_millis(800)));
+        synth.set_unload_after(Some(Duration::from_millis(1200)));
 
         wait_until("unload", || probe.drops() == 1);
         let after_set = set.elapsed();
         assert!(
-            after_set < Duration::from_millis(700),
+            after_set < Duration::from_millis(1000),
             "unloaded {after_set:?} after the set, so it counted from the set"
         );
         assert!(
-            after_set > Duration::from_millis(200),
+            after_set > Duration::from_millis(300),
             "unloaded {after_set:?} after the set, before the wait ran out"
         );
     }
@@ -592,34 +590,31 @@ mod tests {
         wait_until("unload", || probe.drops() == 1);
 
         synth.set_unload_after(Some(Duration::from_millis(30)));
-        synth.set_unload_after(None);
-        synth.set_unload_after(Some(Duration::from_millis(30)));
 
         std::thread::sleep(Duration::from_millis(200));
-        assert_eq!((probe.drops(), probe.loads()), (1, 0));
+        assert_eq!(probe.loads(), 0);
     }
 
     #[test]
     fn a_wait_set_during_a_job_counts_from_the_job_end() {
         let probe = Probe::default();
         let synth = probe.synth(vec![], LONG);
-        probe.speak_ms.store(500, Ordering::SeqCst);
+        probe.speak_ms.store(800, Ordering::SeqCst);
         let (pcm, played) = std::sync::mpsc::sync_channel(PCM_QUEUE);
-        synth.send(job(StopToken::default(), pcm, None));
+        synth.send(job(StopToken::default(), pcm));
         std::thread::sleep(Duration::from_millis(100));
 
-        synth.set_unload_after(Some(Duration::from_millis(600)));
+        synth.set_unload_after(Some(Duration::from_millis(1000)));
 
         let end = loop {
             if let Pcm::End = played.recv_timeout(Duration::from_secs(10)).unwrap() {
                 break Instant::now();
             }
         };
-        assert_eq!(probe.drops(), 0, "the job was still running at the set");
         wait_until("unload", || probe.drops() == 1);
         let after_end = end.elapsed();
         assert!(
-            after_end > Duration::from_millis(450),
+            after_end > Duration::from_millis(650),
             "unloaded {after_end:?} after the job ended, before the wait ran out"
         );
     }

@@ -455,6 +455,34 @@ fn config_set_with_the_daemon_down_still_succeeds_quietly() {
 }
 
 #[test]
+fn config_set_does_not_wait_on_a_daemon_that_never_replies() {
+    let tmp = TempDir::new("cli");
+    let (mut env, _) = notify_environment(tmp.path());
+    let socket = tmp.path().join("silent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    env.retain(|(key, _)| *key != "OMATALK_SOCKET");
+    env.push(("OMATALK_SOCKET", socket));
+    // Accepts the reload and holds the connection open without a reply.
+    let held = std::thread::spawn(move || listener.accept().map(|(conn, _)| conn));
+    let started = std::time::Instant::now();
+
+    let result = run(
+        omatalk(["config", "set", "unload_after_min", "5"]).envs(env),
+        "",
+    );
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "config set waited {:?}",
+        started.elapsed()
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!((result.stdout.as_str(), result.stderr.as_str()), ("", ""));
+    assert!(read(tmp.path().join("config.toml")).contains("unload_after_min = 5"));
+    drop(held.join());
+}
+
+#[test]
 fn config_set_unload_after_rejects_bad_values_with_the_config_wording() {
     for value in ["61", "2.5", "soon", ""] {
         let env = config_environment();

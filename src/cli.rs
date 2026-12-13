@@ -170,9 +170,10 @@ pub fn run(cli: Cli, paths: &Paths) -> ExitCode {
 /// Tells a running Daemon to re-read config.toml, so a changed
 /// `unload_after_min` applies at once. The value is already saved, and a
 /// Daemon that is down reads it at its next start, so no failure here changes
-/// the exit code, the output, or the desktop notify.
+/// the exit code, the output, or the desktop notify. Fire and forget: a Daemon
+/// that accepts and never replies costs `RELOAD_DEADLINE`, not a hang.
 fn reload_daemon(paths: &Paths) {
-    let _ = protocol::request(&paths.socket, &Request::Reload);
+    let _ = protocol::request_within(&paths.socket, &Request::Reload, protocol::RELOAD_DEADLINE);
 }
 
 /// One request; prints the reply. Daemon down: `daemon not running` on

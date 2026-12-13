@@ -47,7 +47,8 @@ The always-running local process that holds the TTS model warm (until an
 Unload), receives
 Utterance requests, and plays audio. Starts at login and reads the config file
 at start and at each Utterance start. `omatalk config set` also tells it to
-re-read the file (the `reload` request), but only for the Unload wait.
+re-read the file (the `reload` request). Only `unload_after_min` has an effect
+between Utterances, because every other key is already re-read at each start.
 _Avoid_: server, service (the systemd unit wraps the Daemon but is not the term)
 
 **Unload**:

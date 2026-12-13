@@ -9,7 +9,9 @@
 //! `idle`/`speaking`/`error`. Changed in 1.0 (CLI and Daemon ship together):
 //! `speak` carries an optional JSON object, so text with newlines or a
 //! leading `--voice` survives the round trip. Added later: `reload` tells the
-//! Daemon to re-read config.toml and replies `ok`.
+//! Daemon to re-read config.toml and replies `ok`. It is general, but only
+//! `unload_after_min` has an effect between presses, because the Daemon
+//! re-reads every other key at each press.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -36,7 +38,9 @@ pub enum Request {
     Speak(SpeakRequest),
     Stop,
     Status,
-    /// Re-read config.toml, so a changed `unload_after_min` applies at once.
+    /// Re-read config.toml. Only `unload_after_min` has an effect between
+    /// presses, so a changed one applies at once; every other key is already
+    /// re-read at each press.
     Reload,
 }
 
@@ -137,9 +141,18 @@ pub const REPLY_DEADLINE: Duration = CAPTURE_TIMEOUT
 /// The CLI side: one request, one reply line. Any connect/read failure is
 /// `DaemonDown`, which the CLI turns into `daemon not running`.
 pub fn request(socket: &Path, req: &Request) -> Result<String, DaemonDown> {
+    request_within(socket, req, REPLY_DEADLINE)
+}
+
+/// `request` that gives up on the reply after `deadline`.
+pub fn request_within(
+    socket: &Path,
+    req: &Request,
+    deadline: Duration,
+) -> Result<String, DaemonDown> {
     let mut stream = UnixStream::connect(socket).map_err(|_| DaemonDown)?;
     stream
-        .set_read_timeout(Some(REPLY_DEADLINE))
+        .set_read_timeout(Some(deadline))
         .map_err(|_| DaemonDown)?;
     writeln!(stream, "{}", req.encode()).map_err(|_| DaemonDown)?;
     let mut line = String::new();
@@ -151,6 +164,10 @@ pub fn request(socket: &Path, req: &Request) -> Result<String, DaemonDown> {
     }
     Ok(line.trim_end().to_owned())
 }
+
+/// How long `config set` waits for a `reload` reply. The Daemon answers it
+/// without touching a capture or a notify.
+pub const RELOAD_DEADLINE: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
 pub struct DaemonDown;

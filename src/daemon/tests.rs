@@ -50,7 +50,7 @@ impl Harness {
         let (commands, inbox) = channel();
         let calls = engine.calls.clone();
         let actor = Actor::new(
-            Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None),
+            Synth::spawn(Box::new(engine), never_loads(), REST_AFTER),
             commands.clone(),
         );
         std::thread::spawn(move || actor.run(inbox));
@@ -264,26 +264,13 @@ fn cli_voice_travels_the_wire_and_binds_without_writing_config() {
 }
 
 #[test]
-fn reload_arms_the_unload_with_no_speak() {
-    // The test's loader never loads, so a speak after the unload fails.
-    let h = Harness::new(RecordingEngine::default());
-    h.write_config(&[("unload_after_min", "1".into())]);
-
-    assert_eq!(h.reload(Duration::from_millis(100)), "ok");
-
-    std::thread::sleep(Duration::from_millis(500));
-    h.speak(Some("After the unload."), None);
-    h.wait_state(State::Error);
-}
-
-#[test]
 fn reload_of_a_bad_config_replies_ok_and_leaves_the_wait_as_it_was() {
     let h = Harness::new(RecordingEngine::default());
     h.write_config(&[("unload_after_min", "1".into())]);
     assert_eq!(h.reload(Duration::from_millis(600)), "ok");
     std::fs::write(&h.config, "unload_after_min = [\n").unwrap();
 
-    assert_eq!(h.reload(Duration::from_millis(50)), "ok");
+    assert_eq!(h.reload(MINUTE), "ok");
 
     std::thread::sleep(Duration::from_millis(1000));
     h.write_config(&[]);

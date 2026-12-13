@@ -59,7 +59,7 @@ impl Paths {
 
 /// The effective config: defaults overlaid with config.toml. Re-read at every
 /// Utterance start (by the connection thread, never by the actor), and on
-/// `reload` for the unload wait.
+/// `reload`.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub voice: VoiceName,
@@ -103,6 +103,14 @@ impl Config {
             pause_media: true,
             media_bus: argv(&["busctl", "--user"]),
         }
+    }
+
+    /// `load` with a minute of `unload_after_min` counted as `minute`, which
+    /// is how the Daemon reads it at start, at each press, and on reload.
+    pub fn load_scaled(path: &Path, minute: Duration) -> Result<Config, ConfigError> {
+        let mut config = Config::load(path)?;
+        config.unload_after = config.unload_after.with_minute(minute);
+        Ok(config)
     }
 
     /// A missing file is the defaults. Unknown keys are ignored (hand-edited

@@ -98,8 +98,9 @@ impl Stream {
             },
             stop: stop.clone(),
             pcm: pcm_tx,
-            unload_after: unload_after.get(),
         };
+        // The inbox is in order, so the job runs under this press's wait.
+        synth.set_unload_after(unload_after.get());
         synth.send(job);
         Stream { stop }
     }
@@ -358,7 +359,7 @@ mod tests {
         engine: impl Engine + 'static,
         config: Config,
     ) -> (Stream, std::sync::mpsc::Receiver<Outcome>) {
-        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER);
         let (tx, rx) = std::sync::mpsc::channel();
         let stream = Stream::start(text(), config, &synth, move |outcome| {
             tx.send(outcome).unwrap();
@@ -378,7 +379,7 @@ mod tests {
             "notify",
             &format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}\n", log.display()),
         ));
-        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER);
         let (tx, rx) = std::sync::mpsc::channel();
         let config = Config {
             notify,
@@ -706,7 +707,6 @@ mod tests {
             }),
             never_loads(),
             REST_AFTER,
-            None,
         );
         let run = |player: &Path| {
             let (tx, rx) = std::sync::mpsc::channel();

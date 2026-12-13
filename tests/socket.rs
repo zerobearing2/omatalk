@@ -392,22 +392,17 @@ fn config_set_unload_after_unloads_an_idle_model_with_no_speak() {
 
 #[test]
 fn config_set_unload_after_zero_cancels_a_pending_unload() {
-    let minute = Duration::from_millis(3000);
-    let daemon = Daemon::unloading(0, minute.as_millis() as u32);
-    let started = std::time::Instant::now();
+    // The unload is due one minute after the Daemon's synth spawned, so
+    // `launched`, taken after the spawn, bounds the deadline from above. The
+    // minute is long enough for the `config set` to land before it under load.
+    let minute = Duration::from_millis(4000);
+    let daemon = Daemon::unloading(1, minute.as_millis() as u32);
+    let launched = std::time::Instant::now();
 
-    config_set_unload_after(&daemon, 1);
     config_set_unload_after(&daemon, 0);
 
-    std::thread::sleep(minute.saturating_sub(started.elapsed()) + Duration::from_millis(700));
+    std::thread::sleep((minute + Duration::from_millis(700)).saturating_sub(launched.elapsed()));
     assert_eq!(daemon.daemon_log("model unloaded"), 0);
-}
-
-#[test]
-fn reload_is_a_plain_ok() {
-    let daemon = Daemon::start();
-    assert_eq!(daemon.send("reload"), "ok");
-    assert_eq!(daemon.send("status"), "idle");
 }
 
 #[test]

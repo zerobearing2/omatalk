@@ -39,12 +39,12 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     // wording stays even though there is no warm-up.
     eprintln!("model warm");
 
+    let (commands, inbox) = std::sync::mpsc::channel();
+    let synth = Synth::spawn(engine, Box::new(load), REST_AFTER);
+    let actor = Actor::new(synth, commands.clone());
     // Times the first unload, so a Daemon that never speaks still unloads.
     // A bad config.toml leaves the model loaded; each press reports it.
-    let unload_after = unload_wait(&paths.config, paths.minute).ok().flatten();
-    let (commands, inbox) = std::sync::mpsc::channel();
-    let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, unload_after);
-    let actor = Actor::new(synth, commands.clone());
+    reload(&commands, &paths.config, paths.minute);
     std::thread::Builder::new()
         .name("omatalk-actor".into())
         .spawn(move || actor.run(inbox))
@@ -143,21 +143,12 @@ fn connection(
     let _ = writeln!(conn, "{reply}");
 }
 
-/// The unload wait config.toml sets, with a minute counted as `minute`;
-/// `None` when it never unloads.
-fn unload_wait(
-    config_path: &std::path::Path,
-    minute: Duration,
-) -> Result<Option<Duration>, crate::config::ConfigError> {
-    Config::load(config_path).map(|c| c.unload_after.with_minute(minute).get())
-}
-
 /// Re-reads config.toml and re-arms the unload with its wait. A bad file is
 /// logged and changes nothing, so the wait in force stays.
 fn reload(actor: &Sender<Command>, config_path: &std::path::Path, minute: Duration) {
-    match unload_wait(config_path, minute) {
-        Ok(wait) => {
-            let _ = actor.send(Command::UnloadAfter(wait));
+    match Config::load_scaled(config_path, minute) {
+        Ok(config) => {
+            let _ = actor.send(Command::UnloadAfter(config.unload_after.get()));
         }
         Err(e) => eprintln!("reload: {e}"),
     }
@@ -173,14 +164,17 @@ fn speak(
     minute: Duration,
     req: SpeakRequest,
 ) {
-    let mut config = match Config::load(config_path) {
+    // Known race, left as is: a press that read this config just before a
+    // `config set` and its reload carries the old `unload_after_min` into
+    // `Stream::start`, which overwrites the new wait until the next press or
+    // reload.
+    let mut config = match Config::load_scaled(config_path, minute) {
         Ok(c) => c,
         Err(e) => {
             exec::notify(&Config::defaults().notify, &format!("error: {e}"));
             return;
         }
     };
-    config.unload_after = config.unload_after.with_minute(minute);
     if let Some(voice) = req.voice {
         config.voice = voice;
     }
