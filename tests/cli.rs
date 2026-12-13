@@ -438,6 +438,23 @@ fn config_set_unload_after_persists_as_an_integer_and_get_reports_it() {
 }
 
 #[test]
+fn config_set_with_the_daemon_down_still_succeeds_quietly() {
+    let tmp = TempDir::new("cli");
+    let (env, notify_log) = notify_environment(tmp.path());
+
+    let result = run(
+        omatalk(["config", "set", "unload_after_min", "5"]).envs(env),
+        "",
+    );
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    assert_eq!(result.stderr, "");
+    assert!(!notify_log.exists(), "a down Daemon must not notify");
+    assert!(read(tmp.path().join("config.toml")).contains("unload_after_min = 5"));
+}
+
+#[test]
 fn config_set_unload_after_rejects_bad_values_with_the_config_wording() {
     for value in ["61", "2.5", "soon", ""] {
         let env = config_environment();

@@ -367,3 +367,56 @@ fn zero_unload_minutes_never_unloads() {
     std::thread::sleep(Duration::from_millis(1000));
     assert_eq!(daemon.daemon_log("model unloaded"), 0);
 }
+
+fn config_set_unload_after(daemon: &Daemon, min: u32) {
+    let result = run(
+        omatalk(["config", "set", "unload_after_min", &min.to_string()]).envs(daemon.env.clone()),
+        "",
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "", "the reload's reply is not printed");
+    assert_eq!(result.stderr, "");
+}
+
+#[test]
+fn config_set_unload_after_unloads_an_idle_model_with_no_speak() {
+    let daemon = Daemon::unloading(0, 1000);
+    assert_eq!(daemon.daemon_log("model unloaded"), 0);
+
+    config_set_unload_after(&daemon, 1);
+
+    daemon.wait_daemon_log("model unloaded", 1);
+    assert_eq!(daemon.played("start"), 0, "nothing spoke");
+    assert_eq!(daemon.send("status"), "idle");
+}
+
+#[test]
+fn config_set_unload_after_zero_cancels_a_pending_unload() {
+    let minute = Duration::from_millis(3000);
+    let daemon = Daemon::unloading(0, minute.as_millis() as u32);
+    let started = std::time::Instant::now();
+
+    config_set_unload_after(&daemon, 1);
+    config_set_unload_after(&daemon, 0);
+
+    std::thread::sleep(minute.saturating_sub(started.elapsed()) + Duration::from_millis(700));
+    assert_eq!(daemon.daemon_log("model unloaded"), 0);
+}
+
+#[test]
+fn reload_is_a_plain_ok() {
+    let daemon = Daemon::start();
+    assert_eq!(daemon.send("reload"), "ok");
+    assert_eq!(daemon.send("status"), "idle");
+}
+
+#[test]
+fn reload_of_a_bad_config_replies_ok_and_the_daemon_keeps_serving() {
+    let daemon = Daemon::unloading(0, 50);
+    write(daemon.path("config.toml"), "unload_after_min = [\n");
+
+    assert_eq!(daemon.send("reload"), "ok");
+
+    assert_eq!(daemon.send("status"), "idle");
+    daemon.wait_daemon_log("reload: config.toml: ", 1);
+}

@@ -58,7 +58,8 @@ impl Paths {
 }
 
 /// The effective config: defaults overlaid with config.toml. Re-read at every
-/// Utterance start (by the connection thread, never by the actor).
+/// Utterance start (by the connection thread, never by the actor), and on
+/// `reload` for the unload wait.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub voice: VoiceName,
