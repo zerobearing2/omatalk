@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
 
 use crate::config::Config;
 use crate::media::Media;
@@ -33,6 +34,9 @@ pub(super) enum Command {
     },
     /// Write the current state and register, as one step.
     Follow(UnixStream),
+    /// A config reload's unload wait, passed to the synth thread. Changes no
+    /// state, so no state line.
+    UnloadAfter(Option<Duration>),
     /// From a playback thread; ignored unless `generation` is the current Stream's.
     StreamEnded {
         generation: Gen,
@@ -179,6 +183,7 @@ impl Actor {
                 let _ = reply.send(self.phase.state());
             }
             Command::Follow(stream) => self.followers.add(stream, self.phase.state()),
+            Command::UnloadAfter(wait) => self.synth.set_unload_after(wait),
             Command::StreamEnded {
                 generation,
                 outcome,

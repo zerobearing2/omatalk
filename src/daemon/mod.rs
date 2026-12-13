@@ -41,9 +41,7 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
 
     // Times the first unload, so a Daemon that never speaks still unloads.
     // A bad config.toml leaves the model loaded; each press reports it.
-    let unload_after = Config::load(&paths.config)
-        .ok()
-        .and_then(|c| c.unload_after.with_minute(paths.minute).get());
+    let unload_after = unload_wait(&paths.config, paths.minute).ok().flatten();
     let (commands, inbox) = std::sync::mpsc::channel();
     let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, unload_after);
     let actor = Actor::new(synth, commands.clone());
@@ -136,9 +134,33 @@ fn connection(
             speak(actor, config_path, minute, req);
             protocol::OK.to_owned()
         }
+        Some(Request::Reload) => {
+            reload(actor, config_path, minute);
+            protocol::OK.to_owned()
+        }
     };
     let mut conn = conn;
     let _ = writeln!(conn, "{reply}");
+}
+
+/// The unload wait config.toml sets, with a minute counted as `minute`;
+/// `None` when it never unloads.
+fn unload_wait(
+    config_path: &std::path::Path,
+    minute: Duration,
+) -> Result<Option<Duration>, crate::config::ConfigError> {
+    Config::load(config_path).map(|c| c.unload_after.with_minute(minute).get())
+}
+
+/// Re-reads config.toml and re-arms the unload with its wait. A bad file is
+/// logged and changes nothing, so the wait in force stays.
+fn reload(actor: &Sender<Command>, config_path: &std::path::Path, minute: Duration) {
+    match unload_wait(config_path, minute) {
+        Ok(wait) => {
+            let _ = actor.send(Command::UnloadAfter(wait));
+        }
+        Err(e) => eprintln!("reload: {e}"),
+    }
 }
 
 /// Reads config, resolves the press, asks the actor, and runs the "nothing to

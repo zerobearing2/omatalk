@@ -93,6 +93,17 @@ impl Harness {
         speak(&self.commands, &self.config, MINUTE, req);
     }
 
+    /// A `reload` request through the connection thread; returns the reply.
+    fn reload(&self, minute: Duration) -> String {
+        let (server, client) = UnixStream::pair().unwrap();
+        let (commands, config) = (self.commands.clone(), self.config.clone());
+        std::thread::spawn(move || connection(server, &commands, &config, minute));
+        writeln!(&client, "{}", Request::Reload.encode()).unwrap();
+        let mut reply = String::new();
+        BufReader::new(&client).read_line(&mut reply).unwrap();
+        reply.trim().to_owned()
+    }
+
     fn state(&self) -> State {
         ask(&self.commands, |reply| Command::Status { reply })
     }
@@ -250,6 +261,50 @@ fn cli_voice_travels_the_wire_and_binds_without_writing_config() {
     h.wait_state(State::Idle);
     assert_eq!(h.calls(), [call("Hi, I'm bella.", "af_bella", 1.0)]);
     assert_eq!(std::fs::read(&h.config).unwrap(), before);
+}
+
+#[test]
+fn reload_arms_the_unload_with_no_speak() {
+    // The test's loader never loads, so a speak after the unload fails.
+    let h = Harness::new(RecordingEngine::default());
+    h.write_config(&[("unload_after_min", "1".into())]);
+
+    assert_eq!(h.reload(Duration::from_millis(100)), "ok");
+
+    std::thread::sleep(Duration::from_millis(500));
+    h.speak(Some("After the unload."), None);
+    h.wait_state(State::Error);
+}
+
+#[test]
+fn reload_of_a_bad_config_replies_ok_and_leaves_the_wait_as_it_was() {
+    let h = Harness::new(RecordingEngine::default());
+    h.write_config(&[("unload_after_min", "1".into())]);
+    assert_eq!(h.reload(Duration::from_millis(600)), "ok");
+    std::fs::write(&h.config, "unload_after_min = [\n").unwrap();
+
+    assert_eq!(h.reload(Duration::from_millis(50)), "ok");
+
+    std::thread::sleep(Duration::from_millis(1000));
+    h.write_config(&[]);
+    h.speak(Some("After the unload."), None);
+    h.wait_state(State::Error);
+}
+
+#[test]
+fn reload_changes_no_state_and_sends_no_state_line() {
+    let h = Harness::new(RecordingEngine::default());
+    let mut follower = h.follow();
+    assert_eq!(next_line(&mut follower).unwrap(), "idle\n");
+
+    assert_eq!(h.reload(MINUTE), "ok");
+
+    assert_eq!(h.state(), State::Idle);
+    follower
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    assert!(next_line(&mut follower).is_err(), "a line arrived");
 }
 
 #[test]
