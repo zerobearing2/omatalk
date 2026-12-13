@@ -360,12 +360,16 @@ struct Hook {
 impl Hook {
     fn new() -> Hook {
         let mut sys = System::new();
-        sys.stubs_only(&["env", "readlink", "rm", "touch"]);
+        sys.isolated_path(&["env", "readlink", "rm", "touch"]);
         let runtime = sys.path("runtime");
         std::fs::create_dir_all(&runtime).unwrap();
         UnixListener::bind(runtime.join("bus")).unwrap();
         // package-restart finds a user's manager under /run/user/<uid>, so the
         // uid climbs out of /run/user to this runtime directory.
+        assert!(
+            Path::new("/run/user").is_dir(),
+            "/run/user is missing: the fake passwd uid ../..<runtime> needs it to resolve"
+        );
         sys.set(
             "FAKE_PASSWD",
             format!(
@@ -374,6 +378,7 @@ impl Hook {
                 sys.path("home").display()
             ),
         );
+        // The test runner's OMARCHY_PATH is set, and root's hooks never see one.
         sys.set("OMARCHY_PATH", "/inherited/omarchy");
         Hook { sys }
     }
@@ -416,10 +421,6 @@ impl Hook {
             .arg(self.sys.path("runtime"));
         run(&mut cmd, "")
     }
-
-    fn logged_line(&self, line: &str) -> bool {
-        self.sys.commands().iter().any(|l| l == line)
-    }
 }
 
 const TRY_RESTART: &str = "systemctl --user try-restart omatalk.service";
@@ -441,6 +442,8 @@ fn package_restart_restarts_the_daemon_then_the_shell_for_a_plugin_link_into_usr
         .iter()
         .position(|l| l == "omarchy-restart-shell OMARCHY_PATH=/home/alice/omarchy");
     assert!(daemon.is_some() && shell > daemon, "{log:?}");
+    assert_eq!(log.iter().filter(|l| *l == "runuser alice").count(), 1);
+    assert_eq!(result.stdout, ":: Restarting the Omarchy shell for alice\n");
 }
 
 #[test]
@@ -453,7 +456,7 @@ fn package_restart_leaves_the_shell_alone_without_a_plugin_link_into_usr_share_o
 
         assert_eq!(result.code, 0, "{plugin:?}: {}", result.stderr);
         assert_eq!(result.stderr, "", "{plugin:?}");
-        assert!(hook.logged_line(TRY_RESTART), "{plugin:?}");
+        assert!(hook.sys.logged_line(TRY_RESTART), "{plugin:?}");
         assert!(!hook.sys.logged(RESTART_SHELL), "{plugin:?}");
     }
 }
@@ -475,6 +478,52 @@ fn package_restart_reads_the_plugin_link_under_an_absolute_xdg_config_home_only(
 }
 
 #[test]
+fn package_restart_skips_the_shell_and_says_so_when_xdg_config_home_is_quoted() {
+    let mut hook = Hook::new();
+    hook.manager_env(r"XDG_CONFIG_HOME=$'/home/alice/my\'config'");
+    hook.plugin(&hook.home_config(), Plugin::Packaged);
+
+    let result = hook.restart();
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stderr,
+        ":: Could not tell where alice's config is; run: omarchy restart shell\n"
+    );
+    assert!(hook.sys.logged_line(TRY_RESTART));
+    assert!(!hook.sys.logged(RESTART_SHELL));
+}
+
+#[test]
+fn package_restart_still_restarts_the_shell_when_the_daemon_restart_fails() {
+    let mut hook = Hook::new();
+    hook.plugin(&hook.home_config(), Plugin::Packaged);
+    hook.sys.set("FAKE_TRY_RESTART_STATUS", "1");
+
+    let result = hook.restart();
+
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stderr,
+        ":: Could not restart omatalk.service for alice; restart it with: systemctl --user restart omatalk.service\n"
+    );
+    assert!(hook.sys.logged(RESTART_SHELL));
+}
+
+#[test]
+fn package_restart_user_mode_refuses_an_app_it_does_not_manage() {
+    let hook = Hook::new();
+    let mut cmd = hook.sys.command("/bin/bash");
+    cmd.arg(repo("packaging/omatalk-bin/package-restart"))
+        .args(["--user", "other", "alice"]);
+
+    let result = run(&mut cmd, "");
+
+    assert_eq!(result.code, 2);
+    assert!(hook.sys.commands().is_empty());
+}
+
+#[test]
 fn package_restart_starts_no_shell_for_a_user_whose_shell_does_not_answer() {
     let mut hook = Hook::new();
     hook.plugin(&hook.home_config(), Plugin::Packaged);
@@ -485,7 +534,7 @@ fn package_restart_starts_no_shell_for_a_user_whose_shell_does_not_answer() {
 
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(result.stderr, "");
-    assert!(hook.logged_line(TRY_RESTART));
+    assert!(hook.sys.logged_line(TRY_RESTART));
     assert!(!hook.sys.logged(RESTART_SHELL));
 }
 
@@ -499,7 +548,7 @@ fn package_restart_skips_the_shell_without_omarchy_restart_shell() {
 
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(result.stderr, "");
-    assert!(hook.logged_line(TRY_RESTART));
+    assert!(hook.sys.logged_line(TRY_RESTART));
     assert!(!hook.sys.logged("omarchy-shell"));
 }
 
@@ -537,7 +586,7 @@ fn hooks_take_a_plain_absolute_omarchy_path_from_the_manager_else_usr_share_omar
             format!("omarchy-shell shell ping OMARCHY_PATH={omarchy_path}"),
             format!("omarchy-restart-shell OMARCHY_PATH={omarchy_path}"),
         ] {
-            assert!(hook.logged_line(&line), "{manager_env}: {line}");
+            assert!(hook.sys.logged_line(&line), "{manager_env}: {line}");
         }
 
         let mut hook = Hook::new();
@@ -545,6 +594,6 @@ fn hooks_take_a_plain_absolute_omarchy_path_from_the_manager_else_usr_share_omar
         let result = hook.remove();
         assert_eq!(result.code, 0, "{manager_env}: {}", result.stderr);
         let rescan = format!("omarchy-shell -q shell rescanPlugins OMARCHY_PATH={omarchy_path}");
-        assert!(hook.logged_line(&rescan), "{manager_env}: {rescan}");
+        assert!(hook.sys.logged_line(&rescan), "{manager_env}: {rescan}");
     }
 }

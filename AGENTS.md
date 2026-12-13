@@ -43,9 +43,13 @@ Releases (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`
   `/usr/share/omatalk/`. After an upgrade, `package-restart` restarts the
   Omarchy shell for each user whose running shell answers and whose plugin
   link points into `/usr/share/omatalk/`, because the shell's watcher does not
-  follow the link and its `reloadPlugins` keeps the old QML. The hooks run as
-  root, which has no `OMARCHY_PATH`, so they take a plain absolute one from the
-  user's manager environment, else `/usr/share/omarchy`. `build_package` in
+  follow the link and its `reloadPlugins` keeps the old QML. It makes one
+  `runuser` call per account, as `package-remove` does, and the hook's
+  `Description` says it restarts the shell, so omacom/omarchy-pkgs needs that
+  line too. The hooks run as root, which has no `OMARCHY_PATH`, so they take a
+  plain absolute one from the user's manager environment, else
+  `/usr/share/omarchy`. A quoted `XDG_CONFIG_HOME` is not guessed at: the
+  restart is skipped with a warning. `build_package` in
   `scripts/lib.sh` stages `packaging/omatalk-bin/` and runs `makepkg` for both
   `scripts/dev-install.sh` and `scripts/release.sh`, on the `makepkg.conf` and
   stand-in `pacman` in `packaging/build/`, so a package

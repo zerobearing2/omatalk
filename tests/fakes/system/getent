@@ -1,2 +1,3 @@
 #!/bin/sh
 printf '%s\n' "${FAKE_PASSWD-}"
+exit "${FAKE_GETENT_STATUS:-0}"

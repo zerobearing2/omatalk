@@ -244,7 +244,7 @@ impl Fake {
         let fake_bin = self.path("bin");
         std::fs::remove_file(fake_bin.join("omarchy")).unwrap();
         std::fs::remove_file(fake_bin.join("omarchy-shell")).unwrap();
-        self.stubs_only(&[
+        self.isolated_path(&[
             "tar",
             "sha256sum",
             "mkdir",
