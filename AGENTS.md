@@ -230,6 +230,16 @@ Done when `omatalk status` works and a Quickshell peer is on the socket.
 
 ## Agent skills
 
+### Prove a change
+
+Prove a change on the real artifact with the `verify-omatalk` skill
+(`.agents/skills/verify-omatalk/`), not a harness of your own. It drives the
+CLI, the Daemon's lifecycle and memory saver, and the bar panel against an
+isolated Daemon, and routes installs to `tools/vm/run`. Its `features/` map
+names the drive and pass predicate for each feature. Follow its Shared host
+rules: the user's service, shell, and config on this machine stay untouched.
+A drive the map lacks belongs in the skill, in the same PR.
+
 ### Issue tracker
 
 Issues live in GitHub Issues (`gh` CLI). See `docs/agents/issue-tracker.md`.

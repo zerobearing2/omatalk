@@ -1,0 +1,108 @@
+import QtQuick
+import Quickshell
+import qs.Commons as Commons
+
+ShellRoot {
+  id: root
+  property int step: 0
+  property bool acted: false
+
+  function find(item, name) {
+    if (item.objectName === name) return item
+    for (var i = 0; i < item.children.length; i++) {
+      var found = find(item.children[i], name)
+      if (found) return found
+    }
+    return null
+  }
+
+  function control(name) {
+    var item = find(loader.item, name)
+    if (!item) {
+      console.log("PANEL_ERROR no " + name)
+      Qt.exit(1)
+    }
+    return item
+  }
+
+  function state(name) {
+    var p = loader.item
+    console.log("STATE " + name
+      + " toggle=" + control("omatalkUnloadToggle").checked
+      + " controls=" + control("omatalkUnloadAfterControls").visible
+      + " unload=" + p.unloadAfterMinutes
+      + " label=" + control("omatalkUnloadAfterLabel").text
+      + " speed=" + p.speed
+      + " wake=" + control("omatalkWakeLeadLabel").text
+      + " pause=" + control("omatalkPauseMediaToggle").checked
+      + " voice=" + p.voice)
+  }
+
+  function shot(name) {
+    frame.grabToImage(function(result) {
+      result.saveToFile("@OUT@/" + name + ".png")
+    })
+  }
+
+  readonly property var steps: [
+    { name: "initial", act: function() {} },
+    { name: "unload-on", act: function() { control("omatalkUnloadToggle").clicked() } },
+    { name: "unload-30", act: function() { control("omatalkUnloadAfterSlider").released(30.4) } },
+    { name: "unload-off", act: function() { control("omatalkUnloadToggle").clicked() } },
+    { name: "external-17", act: function() { console.log("EDIT unload_after_min 17") } },
+    { name: "closed", act: function() { loader.item.close() } },
+    { name: "reopened", act: function() { loader.item.open() } },
+    { name: "speed-1.7", act: function() { control("omatalkSpeedSlider").released(1.73) } },
+    { name: "wake-1250", act: function() { control("omatalkWakeLeadSlider").released(1233) } },
+    { name: "voice-bella", act: function() {
+      if (loader.item.pauseMedia) {
+        console.log("PANEL_ERROR the voice preview would pause the user's media")
+        Qt.exit(1)
+        return
+      }
+      control("omatalkVoiceDropdown").changed("af_bella")
+    } },
+    { name: "pause-on", act: function() { control("omatalkPauseMediaToggle").clicked() } }
+  ]
+
+  FloatingWindow {
+    implicitWidth: 460
+    implicitHeight: 820
+    color: Commons.Color.background
+    Rectangle {
+      id: frame
+      anchors.fill: parent
+      color: Commons.Color.background
+      Loader {
+        id: loader
+        x: 16; y: 16
+        source: "OmatalkPanel.qml"
+        onLoaded: { item.glyph = "󰔊"; item.open() }
+      }
+    }
+  }
+
+  Timer {
+    interval: 1500
+    repeat: true
+    running: loader.status === Loader.Ready
+    onTriggered: {
+      if (root.step >= root.steps.length) {
+        console.log("PANEL_DONE")
+        Qt.quit()
+        return
+      }
+      var s = root.steps[root.step]
+      if (!root.acted) {
+        s.act()
+        root.acted = true
+        return
+      }
+      root.state(s.name)
+      console.log("CHECK " + s.name)
+      root.shot(s.name)
+      root.acted = false
+      root.step++
+    }
+  }
+}
