@@ -66,6 +66,7 @@ omatalk config set voice af_bella    # set the voice
 omatalk config set speed 1.25        # set the speed (0.5-2.0)
 omatalk config set pause_media false # keep media playing while it speaks
 omatalk config set wake_lead_ms 650  # Bluetooth and HDMI wake lead (0-2000, 0 is off)
+omatalk config set unload_after_min 5 # free the model after 5 idle minutes (0-60, 0 is off)
 omatalk config voices [--json]       # list voice names
 ```
 
@@ -106,8 +107,8 @@ the path and the audio's length.
 ## Config
 
 The panel and `omatalk config set` save to `~/.config/omatalk/config.toml`.
-They set voice, speed, media pause, and wake lead. Edit the file by hand for
-the rest. The file does not
+The panel sets voice, speed, media pause, and wake lead, and `config set` also
+sets `unload_after_min`. Edit the file by hand for the rest. The file does not
 exist until you set something, and every key is optional. Each press reads the
 file again, so changes apply to the next press with no restart.
 
@@ -116,6 +117,7 @@ file again, so changes apply to the next press with no restart.
 | `voice` | `"af_heart"` | Voice for every Utterance. `omatalk config voices` lists the names. |
 | `speed` | `1.0` | Speech rate, 0.5 to 2.0. |
 | `wake_lead_ms` | `650` | Silence before speech on a suspended Bluetooth or HDMI sink, 0 to 2000. 0 turns it off. See [Bluetooth and HDMI audio](#bluetooth-and-hdmi-audio). |
+| `unload_after_min` | `0` | Minutes of silence after which the Daemon unloads the model and gives its memory back, 0 to 60. 0 never unloads. See [Low-memory machines](#low-memory-machines). |
 | `capture_primary` | `["wl-paste", "--primary"]` | Command that prints the selection. |
 | `capture_clipboard` | `["wl-paste"]` | Command that prints the clipboard, used when nothing is selected. |
 | `player` | `["pw-cat", "-p", "--raw", "--format", "s16"]` | Command that plays raw s16le mono from stdin. Omatalk appends `--rate 24000 --channels 1 -`. |
@@ -128,6 +130,33 @@ file again, so changes apply to the next press with no restart.
 Commands are lists of strings, not shell lines. A bad value makes the press
 fail with a notification naming the key, for example
 `config.toml: speed must be between 0.5 and 2.0`. Unknown keys are ignored.
+
+## Low-memory machines
+
+The Daemon holds the speech model in memory, about 490 MB. On a machine that is
+short on RAM and speaks now and then, let it give that back:
+
+```sh
+omatalk config set unload_after_min 5
+```
+
+After that many minutes without speech (1 to 60), the Daemon drops the model
+and falls to about 50 to 85 MB. The next press loads it again, and the first audio
+comes after about 0.7 s instead of 0.3 s. `omatalk status` reads `idle` the
+whole time, and `journalctl --user -u omatalk.service` shows `model unloaded`
+and `model loaded in N ms`. The default, 0, never unloads.
+
+Measured on a Ryzen 7 7840HS with an NVMe disk: 15 reloads, press to first
+audio 696 to 714 ms (median 704 ms), of which the load is about 395 ms. The
+unloaded floor was usually 53 to 55 MB. About one unload in three sat at 70
+to 85 MB, and the next one fell back to 55 MB, so the floor does not grow. With
+the model file evicted from the page cache first (`dd iflag=nocache`), a reload
+takes about 30 ms more. A slower disk adds more.
+
+The wait comes from the last press, or before the first press from the config
+when the Daemon started. A change applies from the next press, so it does not
+cancel an unload already due. A load that fails, for example when the model
+file is gone, reports an error for that press, and the next press tries again.
 
 ## Bluetooth and HDMI audio
 

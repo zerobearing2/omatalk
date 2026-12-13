@@ -2,7 +2,7 @@
 //! Utterance state.
 //!
 //! Threads: main (accept), one short-lived thread per request connection,
-//! the actor, the synth thread (`stream::Synth`), the media thread
+//! the actor, the synth thread (`synth::Synth`), the media thread
 //! (`media::Media`), and one playback thread per Stream. Only the actor
 //! mutates `Phase` or the follower list; everyone else sends it a `Command`.
 //! The actor never spawns a process and never does a blocking write, so
@@ -17,7 +17,7 @@ use crate::config::{Config, Paths};
 use crate::exec;
 use crate::protocol::{self, Request, SpeakRequest};
 use crate::speech::{self, Text};
-use crate::stream::{REST_AFTER, SYNTH_THREAD, Synth};
+use crate::synth::{REST_AFTER, SYNTH_THREAD, Synth};
 
 mod actor;
 #[cfg(test)]
@@ -30,14 +30,22 @@ use actor::{Actor, Command, Press, SpeakOutcome};
 /// systemd retries).
 pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     abort_on_panic_outside_synth();
-    let engine = speech::load_engine(&paths.models, paths.fake_engine).map_err(|e| e.0)?;
+    let (models, fake) = (paths.models.clone(), paths.fake_engine);
+    let load = move || speech::load_engine(&models, fake);
+    let engine = load().map_err(|e| e.0)?;
     let listener = bind(paths)?;
     // The verify harness waits for this exact text in the daemon log, so the
     // wording stays even though there is no warm-up.
     eprintln!("model warm");
 
+    // Times the first unload, so a Daemon that never speaks still unloads.
+    // A bad config.toml leaves the model loaded; each press reports it.
+    let unload_after = Config::load(&paths.config)
+        .ok()
+        .and_then(|c| c.unload_after.get());
     let (commands, inbox) = std::sync::mpsc::channel();
-    let actor = Actor::new(Synth::spawn(engine, REST_AFTER), commands.clone());
+    let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, unload_after);
+    let actor = Actor::new(synth, commands.clone());
     std::thread::Builder::new()
         .name("omatalk-actor".into())
         .spawn(move || actor.run(inbox))
@@ -81,7 +89,7 @@ fn bind(paths: &Paths) -> Result<UnixListener, String> {
 
 /// A panicked actor, connection, or playback thread may have left state half
 /// changed, so the process aborts and systemd restarts it. The synth thread
-/// is exempt: `stream.rs` catches each job's panic and reports it as an error.
+/// is exempt: `synth.rs` catches each job's panic and reports it as an error.
 fn abort_on_panic_outside_synth() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

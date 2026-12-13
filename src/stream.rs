@@ -1,5 +1,5 @@
 //! A Stream is one Utterance in flight: synthesis on the shared synth thread
-//! feeding a playback thread that owns this Utterance's pw-cat processes.
+//! (`synth.rs`) feeding a playback thread that owns this Utterance's pw-cat processes.
 //!
 //! Ownership (no locks, no shared mutable state):
 //! - the actor owns the `Stream` value; dropping it fires the `StopToken`.
@@ -11,17 +11,15 @@
 
 use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::panic::{self, AssertUnwindSafe};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::exec::{self, Argv};
 use crate::sink::WakeProbe;
-use crate::speech::{
-    Delivery, Engine, SAMPLE_RATE, SpeechError, StopToken, Text, Utterance, s16le,
-};
+use crate::speech::{Delivery, SAMPLE_RATE, StopToken, Text, Utterance, s16le};
+use crate::synth::{Job, Pcm, Synth};
 
 /// How often the playback thread checks its token while waiting for PCM or
 /// for pipe space. Bounds Interrupt latency; only ticks while speaking.
@@ -30,11 +28,6 @@ pub const TICK: Duration = Duration::from_millis(10);
 pub const PCM_QUEUE: usize = 4;
 /// After SIGTERM + stdin close, how long a player gets before SIGKILL.
 pub const REAP_GRACE: Duration = Duration::from_secs(1);
-/// The panic hook in `daemon::serve` lets this thread's panics unwind into
-/// the per-job `catch_unwind`; a panic anywhere else aborts the process.
-pub const SYNTH_THREAD: &str = "omatalk-synth";
-/// Quiet time after the last synthesis before the engine rests.
-pub const REST_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -44,99 +37,6 @@ pub enum Outcome {
     Failed(String),
     /// The token fired first. Never notified; the actor has moved on.
     Stopped,
-}
-
-/// Handle to the single synth thread. Cloneable sender; the thread exits when
-/// every handle is gone.
-#[derive(Clone)]
-pub struct Synth {
-    jobs: Sender<Job>,
-}
-
-struct Job {
-    utterance: Utterance,
-    stop: StopToken,
-    pcm: SyncSender<Pcm>,
-}
-
-enum Pcm {
-    Samples(Vec<f32>),
-    End,
-    Failed(SpeechError),
-}
-
-impl Synth {
-    /// Moves the engine onto its own thread. Jobs run one at a time in order;
-    /// a job whose token already fired is skipped without touching the engine.
-    /// When no job follows a synthesis within `rest_after`, the engine rests once.
-    pub fn spawn(engine: Box<dyn Engine>, rest_after: Duration) -> Synth {
-        let (jobs, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name(SYNTH_THREAD.into())
-            .spawn(move || synth_loop(engine, rx, rest_after))
-            .expect("spawn synth thread");
-        Synth { jobs }
-    }
-}
-
-fn synth_loop(mut engine: Box<dyn Engine>, jobs: Receiver<Job>, rest_after: Duration) {
-    let mut rested = true;
-    loop {
-        let job = if rested {
-            jobs.recv().ok()
-        } else {
-            match jobs.recv_timeout(rest_after) {
-                Ok(job) => Some(job),
-                Err(RecvTimeoutError::Timeout) => {
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| engine.rest()));
-                    rested = true;
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => None,
-            }
-        };
-        let Some(Job {
-            utterance,
-            stop,
-            pcm,
-        }) = job
-        else {
-            return;
-        };
-        if stop.is_fired() {
-            continue;
-        }
-        rested = false;
-        // The engine keeps no state across jobs that a panic could corrupt,
-        // so odd input costs one Utterance, not the Daemon.
-        let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            let mut audio = engine.speak(&utterance, &stop);
-            while !stop.is_fired() {
-                let Some(samples) = audio.next() else { break };
-                // A closed channel means playback is gone (player died or stop).
-                if pcm.send(Pcm::Samples(samples?)).is_err() {
-                    break;
-                }
-            }
-            Ok(())
-        }));
-        let _ = pcm.send(match result {
-            Ok(Ok(())) => Pcm::End,
-            Ok(Err(e)) => Pcm::Failed(e),
-            Err(panic) => Pcm::Failed(SpeechError(format!(
-                "internal error: {}",
-                panic_message(&*panic)
-            ))),
-        });
-    }
-}
-
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
-    panic
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("panic")
 }
 
 /// One Utterance in flight. Not Clone: exactly one owner can stop it.
@@ -163,6 +63,7 @@ impl Stream {
             notify,
             sink_probe,
             wake_lead,
+            unload_after,
             ..
         } = config;
         let wake = WakeProbe {
@@ -197,9 +98,9 @@ impl Stream {
             },
             stop: stop.clone(),
             pcm: pcm_tx,
+            unload_after: unload_after.get(),
         };
-        // The synth thread only exits with the process, so this cannot fail.
-        let _ = synth.jobs.send(job);
+        synth.send(job);
         Stream { stop }
     }
 }
@@ -391,7 +292,9 @@ fn reap(mut child: Child) {
 mod tests {
     use super::*;
     use crate::config::WakeLead;
-    use crate::speech::Audio;
+    use crate::speech::fake::{Panics, never_loads};
+    use crate::speech::{Audio, Engine};
+    use crate::synth::REST_AFTER;
     use crate::testutil::{TempDir, log_lines, wait_for};
     use std::fs;
     use std::path::Path;
@@ -410,14 +313,6 @@ mod tests {
                 (self.before)(i);
                 Ok(batch.clone())
             }))
-        }
-    }
-
-    struct Panics;
-
-    impl Engine for Panics {
-        fn speak<'a>(&'a mut self, _: &'a Utterance, _: &'a StopToken) -> Audio<'a> {
-            panic!("odd input");
         }
     }
 
@@ -463,7 +358,7 @@ mod tests {
         engine: impl Engine + 'static,
         config: Config,
     ) -> (Stream, std::sync::mpsc::Receiver<Outcome>) {
-        let synth = Synth::spawn(Box::new(engine), REST_AFTER);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None);
         let (tx, rx) = std::sync::mpsc::channel();
         let stream = Stream::start(text(), config, &synth, move |outcome| {
             tx.send(outcome).unwrap();
@@ -483,7 +378,7 @@ mod tests {
             "notify",
             &format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}\n", log.display()),
         ));
-        let synth = Synth::spawn(Box::new(engine), REST_AFTER);
+        let synth = Synth::spawn(Box::new(engine), never_loads(), REST_AFTER, None);
         let (tx, rx) = std::sync::mpsc::channel();
         let config = Config {
             notify,
@@ -809,7 +704,9 @@ mod tests {
                 batches: vec![vec![0.1; 24]; 100],
                 before: Arc::new(move |_| *seen.lock().unwrap() += 1),
             }),
+            never_loads(),
             REST_AFTER,
+            None,
         );
         let run = |player: &Path| {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -825,54 +722,6 @@ mod tests {
         assert_eq!(outcome(&rx), Outcome::Finished);
         let first = *pulled.lock().unwrap() - 100;
         assert!(first <= PCM_QUEUE + 1, "pulled {first} batches");
-    }
-
-    #[test]
-    fn engine_rests_once_per_quiet_spell_after_speech() {
-        struct Rests(Arc<Mutex<usize>>);
-        impl Engine for Rests {
-            fn speak<'a>(&'a mut self, _: &'a Utterance, _: &'a StopToken) -> Audio<'a> {
-                Box::new(std::iter::once(Ok(vec![0.1; 24])))
-            }
-            fn rest(&mut self) {
-                *self.0.lock().unwrap() += 1;
-            }
-        }
-        let quiet = Duration::from_millis(100);
-        let dir = TempDir::new("rest");
-        let rests = Arc::new(Mutex::new(0));
-        let synth = Synth::spawn(Box::new(Rests(rests.clone())), quiet);
-        let config = config(&echo_player(&dir));
-        let count = || *rests.lock().unwrap();
-        std::thread::sleep(quiet * 3);
-        assert_eq!(count(), 0, "no rest before any speech");
-        for want in 1..=2 {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let _stream =
-                Stream::start(text(), config.clone(), &synth, move |o| tx.send(o).unwrap());
-            assert_eq!(outcome(&rx), Outcome::Finished);
-            wait_for("rest", Duration::from_secs(5), || {
-                (count() == want).then_some(())
-            });
-            std::thread::sleep(quiet * 3);
-            assert_eq!(count(), want, "one rest per quiet spell");
-        }
-    }
-
-    #[test]
-    fn engine_panic_becomes_internal_error_and_synth_keeps_serving() {
-        let dir = TempDir::new("panic");
-        let synth = Synth::spawn(Box::new(Panics), REST_AFTER);
-        let config = config(&echo_player(&dir));
-        for _ in 0..2 {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let _stream =
-                Stream::start(text(), config.clone(), &synth, move |o| tx.send(o).unwrap());
-            assert_eq!(
-                outcome(&rx),
-                Outcome::Failed("internal error: odd input".into())
-            );
-        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Engines without a model. `FakeEngine` is what `OMATALK_TEST_FAKE_ENGINE=1`
 //! selects for the black-box tests in `tests/`. `RecordingEngine` records
-//! each call for the actor tests.
+//! each call for the actor tests. `Panics` panics on every Utterance.
 
 #[cfg(test)]
 use std::sync::{Arc, Mutex};
@@ -74,6 +74,23 @@ impl Engine for RecordingEngine {
                 }),
         )
     }
+}
+
+/// Panics on every Utterance, as odd input might.
+#[cfg(test)]
+pub struct Panics;
+
+#[cfg(test)]
+impl Engine for Panics {
+    fn speak<'a>(&'a mut self, _: &'a Utterance, _: &'a StopToken) -> Audio<'a> {
+        panic!("odd input");
+    }
+}
+
+/// A loader for tests whose model never unloads.
+#[cfg(test)]
+pub fn never_loads() -> crate::synth::Loader {
+    Box::new(|| Err(super::LoadError("unexpected load".into())))
 }
 
 #[cfg(test)]
