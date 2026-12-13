@@ -114,7 +114,7 @@ fn a_link_to_another_directory_is_repointed_and_its_target_kept() {
 #[test]
 fn a_failed_rescan_warns_and_still_enables_and_finishes() {
     let mut fake = Fake::new();
-    fake.set("FAKE_RESCAN_STATUS", "1");
+    fake.set("FAKE_SHELL_ERROR", "omarchy-shell is not running");
 
     let result = fake.setup("");
 

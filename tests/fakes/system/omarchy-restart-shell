@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+printf 'omarchy-restart-shell OMARCHY_PATH=%s\n' "${OMARCHY_PATH-}" >> "$FAKE_LOG"
+exit "${FAKE_RESTART_SHELL_STATUS:-0}"

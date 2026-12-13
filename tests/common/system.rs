@@ -70,6 +70,21 @@ impl System {
         self.env.push((name.to_owned(), value.as_ref().to_owned()));
     }
 
+    /// PATH becomes the stubs plus only `tools` from the real PATH, so no other
+    /// real command, an omarchy one above all, is in reach.
+    pub fn stubs_only(&mut self, tools: &[&str]) {
+        let bin = self.path("bin");
+        for tool in tools {
+            let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join(tool))
+                .find(|p| p.is_file());
+            if let Some(src) = found {
+                std::os::unix::fs::symlink(src, bin.join(tool)).unwrap();
+            }
+        }
+        self.set("PATH", bin);
+    }
+
     pub fn env(&self) -> impl Iterator<Item = (&str, &OsStr)> {
         self.env.iter().map(|(k, v)| (k.as_str(), v.as_os_str()))
     }

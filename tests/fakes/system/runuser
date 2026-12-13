@@ -1,0 +1,7 @@
+#!/bin/sh
+# runuser -u <account> -- <command>: runs the command as the current user.
+while [ "$1" != -- ]; do
+  shift
+done
+shift
+exec "$@"
