@@ -9,6 +9,7 @@ Speak turns text into audio. The text comes from the command, or from the select
 - `speak-selection` speaks the selection when the command has no text.
 - `speak-clipboard` speaks the clipboard when the selection is empty.
 - `speak-empty` plays nothing and reports that there is nothing to read when both sources are empty.
+- `speak-toggle` stops the utterance when the same text, or no text, is spoken again while it plays. Different text interrupts it with the new text.
 
 ## How to get to it (user POV)
 
@@ -40,4 +41,6 @@ Preconditions:
 - The harness sets `sink_probe = ["false"]`, so no wake lead of zeros precedes speech in the PCM file. With the real `pactl`, a suspended Bluetooth or HDMI default sink gets `wake_lead_ms` of zeros first.
 - `drive-speak` clears this run's PCM directory before it starts. Copy the drive directory if you still need the previous utterance.
 - `speak-empty` must use `verify run`, not `drive-speak`. `drive-speak` requires audio and will fail when there is nothing to read.
+- Speaking the same text twice in a row while the first still plays stops it. A drive that repeats a sentence must wait for `idle` first.
+- A malformed `config.toml` makes `speak` print `ok` and notify `error: config.toml: ...` with no speech. A failed utterance notifies `error: ...` and `status` becomes `error`.
 - An unknown voice such as `not_a_real_voice` fails in the CLI with stderr `not_a_real_voice: not a known voice` and exit 1. The Daemon is not contacted.

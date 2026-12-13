@@ -10,7 +10,7 @@ Stop cuts off the utterance that is playing. The next status a user sees is idle
 ## How to get to it (user POV)
 
 - Run `omatalk stop`.
-- Press F8 again while the same selection is still speaking. That path is `omatalk speak` with no new text, and the map covers it as stop only when a selection fixture is set up to repeat the same text. Use `omatalk stop` for this feature.
+- Press F8 again while it is speaking. `omatalk speak` with no text stops the utterance, whatever the selection holds. Speaking the same text again stops it too. See `speak-toggle` in `speak.md`.
 
 ## Driving it with verify
 
@@ -26,3 +26,4 @@ Preconditions:
 - `drive-stop` sends `stop` as soon as it sees `speaking`. A PCM file from this drive may be short. The status change is the proof, not a finished sentence of audio.
 - `omatalk stop` while the Daemon is down prints `daemon not running` on stderr, exits 1, and appends a notify line. That is a down Daemon, not this feature. Cover it from the status map only if you point `OMATALK_SOCKET` at a missing socket inside the instance directory.
 - Do not stop the user Daemon. `drive-stop` uses the run socket only.
+- `stop` also clears an `error` state back to `idle`. The map has no fixture that puts the Daemon in `error`, so this is read from source, not driven.

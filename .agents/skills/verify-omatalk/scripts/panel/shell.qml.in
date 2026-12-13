@@ -2,15 +2,10 @@ import QtQuick
 import Quickshell
 import qs.Commons as Commons
 
-// Opens the omatalk panel offscreen and runs `steps` in order. After each
-// step it prints STATE (what the panel shows) and CHECK <name>, for
-// `verify drive-panel` to keep config.toml as <name>.toml, and saves
-// <name>.png. The voice step speaks a preview, so it runs before pause_media
-// turns on and the user's media players stay untouched.
 ShellRoot {
   id: root
   property int step: 0
-  property int waited: 0
+  property bool acted: false
 
   function find(item, name) {
     if (item.objectName === name) return item
@@ -59,7 +54,14 @@ ShellRoot {
     { name: "reopened", act: function() { loader.item.open() } },
     { name: "speed-1.7", act: function() { control("omatalkSpeedSlider").released(1.73) } },
     { name: "wake-1250", act: function() { control("omatalkWakeLeadSlider").released(1233) } },
-    { name: "voice-bella", act: function() { control("omatalkVoiceDropdown").changed("af_bella") } },
+    { name: "voice-bella", act: function() {
+      if (loader.item.pauseMedia) {
+        console.log("PANEL_ERROR the voice preview would pause the user's media")
+        Qt.exit(1)
+        return
+      }
+      control("omatalkVoiceDropdown").changed("af_bella")
+    } },
     { name: "pause-on", act: function() { control("omatalkPauseMediaToggle").clicked() } }
   ]
 
@@ -80,8 +82,6 @@ ShellRoot {
     }
   }
 
-  // Each step acts on one tick and is read back on the next, after its
-  // `omatalk config set` has exited.
   Timer {
     interval: 1500
     repeat: true
@@ -93,15 +93,15 @@ ShellRoot {
         return
       }
       var s = root.steps[root.step]
-      if (root.waited === 0) {
+      if (!root.acted) {
         s.act()
-        root.waited = 1
+        root.acted = true
         return
       }
       root.state(s.name)
       console.log("CHECK " + s.name)
       root.shot(s.name)
-      root.waited = 0
+      root.acted = false
       root.step++
     }
   }

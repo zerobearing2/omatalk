@@ -1,21 +1,24 @@
 ---
 name: verify-omatalk
 description: >
-  Drive the Omatalk CLI against an isolated Daemon and prove speak, stop,
-  status, render, and config from the audio, files, and replies a user would
-  see. Use when validating a change to this repo, when the user says verify
-  omatalk, or before claiming any of those commands works.
+  Prove a change to Omatalk on the real artifact: drive the CLI, the Daemon's
+  lifecycle and memory saver, and the bar panel against an isolated Daemon,
+  and route install changes to the VM harness. Use when validating a change
+  to this repo, when the user says verify omatalk, or before claiming that
+  speak, stop, status, render, config, the panel, or an install works.
 ---
 
 # Verify Omatalk
 
-Omatalk is a local CLI plus a Daemon on a Unix socket. The bar plugin lives in `plugin/zerobearing.omatalk/` and this skill does not drive it. The static site under `public/` is not part of a speech proof.
+Omatalk is a local CLI plus a Daemon on a Unix socket, and a bar plugin in `plugin/zerobearing.omatalk/`. `drive-panel` opens the plugin's panel in an offscreen Quickshell. Installs run in a VM, not on this machine (`features/installs.md`). The static site under `public/` is not part of a speech proof.
 
-The harness is `.agents/skills/verify-omatalk/scripts/verify`. It builds `target/release/omatalk` when that binary is missing or older than `src/`, `data/`, `Cargo.toml`, or `Cargo.lock`, then starts a Daemon whose socket, config, and player are private to the run. It never uses the user socket at `${XDG_RUNTIME_DIR:-/run/user/$UID}/omatalk/omatalk.sock`, and it never runs `setup` or `uninstall`.
+The harness is `.agents/skills/verify-omatalk/scripts/verify`. It builds `target/release/omatalk` when that binary is missing or older than `src/`, `data/`, `Cargo.toml`, or `Cargo.lock`, then starts a Daemon whose socket, config, and player are private to the run. It never uses the user socket at `${XDG_RUNTIME_DIR:-/run/user/$UID}/omatalk/omatalk.sock`, and it never runs `setup`.
 
 Each run id names one directory, `/tmp/omatalk-verify/<run-id>/`. Instance state is `<run-id>/instance/`. Proof is `<run-id>/evidence/` and is not deleted by cleanup. Two runs need two ids. Do not share a directory.
 
 `OMATALK_VERIFY_MODELS` overrides the model directory. The default is `~/.local/share/omatalk/models`, read only. The directory must contain `kokoro-v1.0.onnx` and `voices-v1.0.bin`. The Daemon also needs `libonnxruntime.so.1` and `libespeak-ng.so.1` on the loader path, or `ORT_DYLIB_PATH` for a different onnxruntime build.
+
+The run's config sets `pause_media = false`, so a drive never pauses the user's media players.
 
 The script unsets `OMATALK_TEST_FAKE_ENGINE`. That flag synthesizes silence and still returns `ok`. A proof that only checks `ok` does not show speech.
 
@@ -29,7 +32,7 @@ RUN_ID=$(.agents/skills/verify-omatalk/scripts/verify launch)
 
 `OMATALK_VERIFY_CONFIG_EXTRA` is appended to the run's `config.toml` before the Daemon starts, and the Daemon reads `unload_after_min` once at start. With `OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'` and `OMATALK_TEST_MINUTE_MS=1000` in the environment, a minute is 1 s, so the memory-saver unload and reload drives take seconds.
 
-`launch` prints one line, the run id. It waits up to 90 seconds for a `model warm` line in the daemon log and `status` of `idle`.
+`launch` prints one line, the run id. It waits up to 90 seconds for a `model warm` line in the daemon log and `status` of `idle`. The Daemon prints `model warm` once the model is loaded and the socket is bound. There is no warm-up behind it.
 
 `launch` exits non-zero if the binary, models, or libraries are missing, or if the Daemon does not reach `idle`. If the Daemon started and failed, `launch` runs cleanup itself.
 
@@ -72,7 +75,15 @@ Exit 0 means the recorded pid is alive, the socket is inside this run's instance
 .agents/skills/verify-omatalk/scripts/verify drive-render "$RUN_ID" -- --voice bm_george --speed 1.3 "Hello there, world."
 ```
 
-All three commands print the evidence directory they wrote under `evidence/drives/`.
+`drive-panel` is the bar panel proof. See `features/panel.md`.
+
+```sh
+.agents/skills/verify-omatalk/scripts/verify drive-panel "$RUN_ID"
+```
+
+`drive-start`, `drive-first-audio`, `drive-memory`, and `drive-threads` are the lifecycle and perf proofs. Each states a pass predicate and writes its numbers. See `features/lifecycle.md`.
+
+Every drive prints the evidence directory it wrote under `evidence/drives/`, and `result.txt` there is `ok` only when its checks passed.
 
 Speak with no text reads the selection file, then the clipboard file. `doctor` prints both paths. The command does not call `wl-paste`. The player is the harness `record-pcm` command, not `pw-cat`, so the machine's speakers stay quiet. The Daemon appends `--rate 24000 --channels 1 -` and writes raw s16le mono on stdin. `record-notify` appends the notification text instead of calling `notify-send`.
 
@@ -114,9 +125,23 @@ verify run RUN -- ARG...
 verify drive-speak RUN [-- SPEAK-ARG...]
 verify drive-stop RUN [-- SPEAK-ARG...]
 verify drive-render RUN [-- RENDER-ARG...]
+verify drive-panel RUN
+verify drive-start RUN [MAX-MS]
+verify drive-first-audio RUN [MAX-MS]
+verify drive-memory RUN [CYCLES]
+verify drive-threads RUN
 verify await-status RUN WORD SECONDS
 verify pcm RUN
 verify cleanup RUN
 ```
 
 `record-pcm`, `record-notify`, `capture-primary`, and `capture-clipboard` are the Daemon's configured commands. Do not invoke them as the user path.
+
+## Shared host
+
+This machine runs the user's own omatalk and Omarchy shell, and other agents may be measuring on it.
+
+- Never touch the installed `omatalk.service`, the user socket, the running shell, `~/.config/omatalk`, or `~/.config/omarchy`. Every command that reads a config goes through a run, or sets `OMATALK_CONFIG` to a file inside one. `drive-panel` refuses to start otherwise, and it fails if the real `config.toml` changed.
+- No `sudo`, and no `pkill -f` or `killall`. Stop only the pids a run recorded, with `cleanup`.
+- Build under a shared lock and measure under an exclusive one, so a build never runs beside a timing: `flock -s ~/.claude/orchestrate/memory-saver/perf.lock cargo build --release --locked` before `launch`, so `launch` finds a fresh binary and does not build outside the lock, and `flock -x` on the same file around `drive-start`, `drive-first-audio`, `drive-memory`, and `drive-threads`.
+- Never wrap `verify launch` in `flock`. The Daemon outlives the command, so a lock it inherited would stay held until cleanup. The harness closes inherited descriptors before it starts a Daemon, but keep `launch` outside the lock anyway.

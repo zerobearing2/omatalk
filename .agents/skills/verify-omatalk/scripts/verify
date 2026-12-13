@@ -15,6 +15,10 @@ usage() {
     "       verify drive-stop RUN [-- SPEAK-ARG...]" \
     "       verify drive-render RUN [-- RENDER-ARG...]" \
     "       verify drive-panel RUN" \
+    "       verify drive-start RUN [MAX-MS]" \
+    "       verify drive-first-audio RUN [MAX-MS]" \
+    "       verify drive-memory RUN [CYCLES]" \
+    "       verify drive-threads RUN" \
     "       verify await-status RUN WORD SECONDS" \
     "       verify pcm RUN" \
     "       verify cleanup RUN" \
@@ -137,6 +141,24 @@ daemon_alive() {
   return 1
 }
 
+# The Daemon outlives this script, so it gets no inherited descriptor beyond
+# stdio: a caller's `flock` lock would otherwise stay held until cleanup.
+start_daemon() {
+  (
+    for fd in /proc/"$BASHPID"/fd/*; do
+      fd=${fd##*/}
+      if [ "$fd" -gt 2 ]; then
+        eval "exec $fd>&-"
+      fi
+    done
+    if [ -n "$MINUTE_MS" ]; then
+      exec env OMATALK_TEST_MINUTE_MS="$MINUTE_MS" "$BIN" daemon
+    fi
+    exec env -u OMATALK_TEST_MINUTE_MS "$BIN" daemon
+  ) >>"$DAEMON_LOG" 2>&1 &
+  printf '%s\n' "$!" > "$PID_FILE"
+}
+
 cmd_launch() {
   local run_id root instance evidence bin models socket config pcm notify
   local selection clipboard pidfile daemon_log version i word
@@ -197,11 +219,11 @@ CLIPBOARD='$clipboard'
 PID_FILE='$pidfile'
 DAEMON_LOG='$daemon_log'
 SCRIPT='$SCRIPT'
+MINUTE_MS='${OMATALK_TEST_MINUTE_MS:-}'
 EOF
   load_run "$run_id"
   export_run_env
-  "$BIN" daemon >"$DAEMON_LOG" 2>&1 &
-  printf '%s\n' "$!" > "$PID_FILE"
+  start_daemon
   i=0
   word=""
   while [ "$i" -lt 90 ]; do
@@ -421,10 +443,7 @@ clear_pcm() {
 }
 
 begin_drive() {
-  load_run "$1"
-  export_run_env
-  DRIVE_DIR="$EVIDENCE/drives/$(date +%Y%m%dT%H%M%S%N)"
-  mkdir -p "$DRIVE_DIR"
+  open_drive "$1"
   clear_pcm
   STATUS_FILE="$DRIVE_DIR/status.txt"
   start_status_recorder 60 "$STATUS_FILE"
@@ -610,10 +629,6 @@ The second paragraph follows a blank line."
   printf '%s\n' "$DRIVE_DIR"
 }
 
-real_config() {
-  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/omatalk/config.toml"
-}
-
 config_mtime() {
   if [ -e "$1" ]; then
     stat -c %y "$1"
@@ -622,9 +637,6 @@ config_mtime() {
   fi
 }
 
-# Builds a Quickshell config dir: the shell's own modules, the plugin's Panel
-# with its KeyboardPanel swapped for CardStub and its binary for this run's,
-# and the driver shell.qml.
 panel_shell() {
   local out shell item
   out=$1
@@ -645,11 +657,8 @@ panel_shell() {
   sed -e "s#@OUT@#$DRIVE_DIR#g" "$SCRIPT_DIR/panel/shell.qml.in" > "$out/shell.qml"
 }
 
-# Waits for "CHECK <name>" in the panel log, then keeps config.toml as
-# <name>.toml. An "EDIT key value" line runs `config set` the way another
-# client would.
 panel_follow() {
-  local log qs_pid seen line name
+  local log qs_pid seen line name key value
   log=$1
   qs_pid=$2
   seen=0
@@ -662,8 +671,8 @@ panel_follow() {
           cp "$CONFIG" "$DRIVE_DIR/$name.toml"
           ;;
         "EDIT "*)
-          # shellcheck disable=SC2086
-          omatalk config set ${line#EDIT } >>"$DRIVE_DIR/edit.txt" 2>&1
+          read -r key value <<< "${line#EDIT }"
+          omatalk config set "$key" "$value" >>"$DRIVE_DIR/edit.txt" 2>&1
           ;;
       esac
     done < <(sed -n 's/^.* qml: \(CHECK\|EDIT\) /\1 /p' "$log" | tail -n +"$((seen + 1))")
@@ -685,7 +694,7 @@ cmd_drive_panel() {
   run_id=$1
   load_run "$run_id"
   export_run_env
-  real=$(real_config)
+  real="${XDG_CONFIG_HOME:-$HOME/.config}/omatalk/config.toml"
   if [ -z "${OMATALK_CONFIG:-}" ] || [ "$(readlink -f "$OMATALK_CONFIG")" = "$(readlink -f "$real")" ]; then
     die "drive-panel: refusing to start without an isolated OMATALK_CONFIG"
   fi
@@ -755,6 +764,225 @@ cmd_drive_panel() {
   fi
   printf '%s\n' "ok" > "$DRIVE_DIR/result.txt"
   printf '%s\n' "$DRIVE_DIR"
+}
+
+now_ms() {
+  date +%s%3N
+}
+
+open_drive() {
+  load_run "$1"
+  export_run_env
+  DRIVE_DIR="$EVIDENCE/drives/$(date +%Y%m%dT%H%M%S%N)"
+  mkdir -p "$DRIVE_DIR"
+}
+
+finish_drive() {
+  if [ "$1" != "ok" ]; then
+    printf '%s\n' "fail: $1" > "$DRIVE_DIR/result.txt"
+    die "$2: $1 (see $DRIVE_DIR)"
+  fi
+  printf '%s\n' "ok" > "$DRIVE_DIR/result.txt"
+  printf '%s\n' "$DRIVE_DIR"
+}
+
+model_state() {
+  awk '/^model (warm|loaded in)/ { s = "loaded" } /^model unloaded/ { s = "unloaded" } END { print s }' "$DAEMON_LOG"
+}
+
+await_model() {
+  local want limit start
+  want=$1
+  limit=$2
+  start=$(now_ms)
+  while [ "$(model_state)" != "$want" ]; do
+    if [ "$(($(now_ms) - start))" -gt "$limit" ]; then
+      return 1
+    fi
+    sleep 0.02
+  done
+}
+
+await_word() {
+  local want limit start
+  want=$1
+  limit=$2
+  start=$(now_ms)
+  while [ "$(status_word)" != "$want" ]; do
+    if [ "$(($(now_ms) - start))" -gt "$limit" ]; then
+      return 1
+    fi
+    sleep 0.02
+  done
+}
+
+rss_kb() {
+  awk '/^VmRSS:/ { print $2 }' "/proc/$(cat "$PID_FILE")/status"
+}
+
+SHORT_TEXT="Hello from the omatalk lifecycle check."
+
+cmd_drive_start() {
+  local run_id max lines start warm verdict
+  run_id=$1
+  max=${2:-5000}
+  open_drive "$run_id"
+  kill_daemon
+  lines=$(wc -l < "$DAEMON_LOG")
+  start=$(now_ms)
+  start_daemon
+  warm=""
+  while [ "$(($(now_ms) - start))" -lt 90000 ]; do
+    if ! daemon_alive; then
+      break
+    fi
+    if awk -v n="$lines" 'NR > n && $0 == "model warm" { f = 1 } END { exit !f }' "$DAEMON_LOG"; then
+      warm=$(($(now_ms) - start))
+      break
+    fi
+    sleep 0.01
+  done
+  tail -n +"$((lines + 1))" "$DAEMON_LOG" > "$DRIVE_DIR/daemon.log"
+  printf 'warm_ms %s\nmax_ms %s\nstatus %s\n' "${warm:-none}" "$max" "$(status_word)" > "$DRIVE_DIR/start.txt"
+  verdict="ok"
+  if [ -z "$warm" ]; then
+    verdict="no model warm line within 90 s"
+  elif [ "$(status_word)" != "idle" ]; then
+    verdict="status is not idle after model warm"
+  elif [ "$warm" -gt "$max" ]; then
+    verdict="model warm took $warm ms, over $max ms"
+  fi
+  finish_drive "$verdict" "drive-start"
+}
+
+cmd_drive_first_audio() {
+  local run_id max before start first file verdict
+  run_id=$1
+  max=${2:-1500}
+  open_drive "$run_id"
+  clear_pcm
+  before=$(model_state)
+  start=$(now_ms)
+  omatalk speak -- "$SHORT_TEXT" > "$DRIVE_DIR/stdout.txt" 2> "$DRIVE_DIR/stderr.txt"
+  first=""
+  shopt -s nullglob
+  while [ -z "$first" ] && [ "$(($(now_ms) - start))" -lt 30000 ]; do
+    for file in "$PCM_DIR"/*.pcm; do
+      if pcm_is_audio "$file"; then
+        first=$(($(now_ms) - start))
+      fi
+    done
+    sleep 0.01
+  done
+  shopt -u nullglob
+  await_word idle 60000 || true
+  grep -E '^model ' "$DAEMON_LOG" | tail -n 3 > "$DRIVE_DIR/model-lines.txt"
+  printf 'model_before %s\nfirst_audio_ms %s\nmax_ms %s\n' "$before" "${first:-none}" "$max" > "$DRIVE_DIR/first-audio.txt"
+  copy_pcm "$DRIVE_DIR/pcm"
+  verdict="ok"
+  if [ -z "$first" ]; then
+    verdict="no nonzero sample within 30 s"
+  elif [ "$first" -gt "$max" ]; then
+    verdict="first audio took $first ms, over $max ms"
+  fi
+  finish_drive "$verdict" "drive-first-audio"
+}
+
+median() {
+  sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'
+}
+
+cmd_drive_memory() {
+  local run_id cycles tsv cycle unloaded loaded reload max med last verdict
+  run_id=$1
+  cycles=${2:-12}
+  open_drive "$run_id"
+  tsv="$DRIVE_DIR/memory.tsv"
+  printf 'cycle\tunloaded_kb\tloaded_kb\treload_ms\n' > "$tsv"
+  verdict="ok"
+  cycle=0
+  while [ "$cycle" -le "$cycles" ]; do
+    if ! await_model unloaded 30000; then
+      verdict="no model unloaded within 30 s; launch with OMATALK_TEST_MINUTE_MS=1000 OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'"
+      break
+    fi
+    sleep 0.5
+    unloaded=$(rss_kb)
+    loaded="-"
+    reload="-"
+    if [ "$cycle" -lt "$cycles" ]; then
+      omatalk speak -- "$SHORT_TEXT" >/dev/null
+      if ! await_model loaded 30000; then
+        verdict="no model loaded line after speak"
+        break
+      fi
+      loaded=$(rss_kb)
+      reload=$(sed -n 's/^model loaded in \([0-9]*\) ms$/\1/p' "$DAEMON_LOG" | tail -n 1)
+      await_word idle 60000 || true
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$cycle" "$unloaded" "$loaded" "$reload" >> "$tsv"
+    cycle=$((cycle + 1))
+  done
+  grep -E '^model ' "$DAEMON_LOG" > "$DRIVE_DIR/model-lines.txt"
+  if [ "$verdict" = "ok" ]; then
+    # A fresh Daemon's floor climbs for its first several cycles before it
+    # settles, so the creep check reads only the second half.
+    max=$(tail -n +2 "$tsv" | cut -f2 | sort -n | tail -n 1)
+    med=$(tail -n +2 "$tsv" | awk -v from="$((cycles / 2))" '$1 >= from { print $2 }' | median)
+    last=$(tail -n 1 "$tsv" | cut -f2)
+    printf 'max_unloaded_kb %s\nmedian_unloaded_kb %s (cycles %s to %s)\nlast_unloaded_kb %s\n' "$max" "$med" "$((cycles / 2))" "$cycles" "$last" > "$DRIVE_DIR/floor.txt"
+    if [ "$max" -ge 102400 ]; then
+      verdict="unloaded VmRSS reached $max kB, not under 100 MiB"
+    elif [ "$(((last - med) < 0 ? med - last : last - med))" -gt 10240 ]; then
+      verdict="last floor $last kB is more than 10 MiB from the median $med kB"
+    fi
+  fi
+  finish_drive "$verdict" "drive-memory"
+}
+
+expand_cpus() {
+  tr ',' '\n' <<< "$1" | awk -F- '{ for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'
+}
+
+cmd_drive_threads() {
+  local run_id pid allowed cores cap task comm cpus count verdict
+  run_id=$1
+  open_drive "$run_id"
+  pid=$(cat "$PID_FILE")
+  omatalk speak -- "This sentence keeps the omatalk model busy while the check reads its threads. A second sentence holds it a little longer." >/dev/null
+  if ! await_word speaking 15000 || ! await_model loaded 30000; then
+    finish_drive "the Daemon never reached speaking with the model loaded" "drive-threads"
+  fi
+  allowed=$(awk '/^Cpus_allowed_list:/ { print $2 }' "/proc/$pid/status")
+  cores=$(expand_cpus "$allowed" | while read -r cpu; do
+    cat "/sys/devices/system/cpu/cpu$cpu/topology/core_cpus_list"
+  done | sort -u | wc -l)
+  cap=$(nproc)
+  if [ "$cap" -lt "$cores" ]; then
+    cores=$cap
+  fi
+  : > "$DRIVE_DIR/threads.txt"
+  for task in /proc/"$pid"/task/*; do
+    comm=$(cat "$task/comm")
+    cpus=$(awk '/^Cpus_allowed_list:/ { print $2 }' "$task/status")
+    printf '%s\t%s\t%s\n' "${task##*/}" "$comm" "$cpus" >> "$DRIVE_DIR/threads.txt"
+  done
+  omatalk stop >/dev/null
+  # ORT's pool threads take the name of the thread that loaded the model:
+  # main at start, omatalk-synth after a reload. With the synth thread, which
+  # runs its own share of each op, they are every thread but main and the
+  # Daemon's other named ones.
+  awk -v pid="$pid" '$1 != pid && $2 !~ /^omatalk-(actor|media|conn|play)$/' "$DRIVE_DIR/threads.txt" > "$DRIVE_DIR/intra.txt"
+  count=$(wc -l < "$DRIVE_DIR/intra.txt")
+  printf 'process_cpus %s\nphysical_cores %s\nintra_threads %s\n' "$allowed" "$cores" "$count" > "$DRIVE_DIR/summary.txt"
+  verdict="ok"
+  if [ "$count" -ne "$cores" ]; then
+    verdict="$count intra-op threads for $cores physical cores"
+  elif awk -F'\t' -v want="$allowed" '$3 != want { f = 1 } END { exit !f }' "$DRIVE_DIR/intra.txt"; then
+    verdict="an intra-op thread is pinned (see intra.txt)"
+  fi
+  await_word idle 15000 || true
+  finish_drive "$verdict" "drive-threads"
 }
 
 cmd_await_status() {
@@ -916,6 +1144,22 @@ main() {
     drive-panel)
       need_args 2 "$@"
       cmd_drive_panel "$2"
+      ;;
+    drive-start)
+      need_args 2 "$@"
+      cmd_drive_start "$2" "${3:-}"
+      ;;
+    drive-first-audio)
+      need_args 2 "$@"
+      cmd_drive_first_audio "$2" "${3:-}"
+      ;;
+    drive-memory)
+      need_args 2 "$@"
+      cmd_drive_memory "$2" "${3:-}"
+      ;;
+    drive-threads)
+      need_args 2 "$@"
+      cmd_drive_threads "$2"
       ;;
     await-status)
       need_args 4 "$@"

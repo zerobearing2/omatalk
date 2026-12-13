@@ -2,13 +2,13 @@
 
 This directory is the maintained source for verifying the user-facing behavior of Omatalk. Read the index before driving the app, then use the matching feature file as the recipe.
 
-The harness is `.agents/skills/verify-omatalk/scripts/verify`. The bar plugin, the site, and the install and release paths are not features of this map.
+The harness is `.agents/skills/verify-omatalk/scripts/verify`. Installs run in a VM through `tools/vm/run`. The site and the release path are not features of this map.
 
 ## Baseline preconditions
 
 - Run `verify launch` and keep the printed run id.
 - Run `verify doctor RUN` and require exit 0 and `status: idle` before the first drive.
-- The isolated config starts at voice `af_heart` and speed `1.0`.
+- The isolated config starts at voice `af_heart`, speed `1.0`, and `pause_media = false`, plus any `OMATALK_VERIFY_CONFIG_EXTRA` from launch.
 - The selection file and the clipboard file hold the sentences `doctor` prints. Speak with no text reads those files. It does not read the Wayland selection or clipboard.
 - The player records PCM. It does not play through the speakers.
 - Never drive a Daemon this run did not start. Never run `omatalk setup` or `omarchy pkg drop omatalk-bin`.
@@ -18,7 +18,8 @@ The harness is `.agents/skills/verify-omatalk/scripts/verify`. The bar plugin, t
 - Start every recipe from `status: idle` unless its preconditions say otherwise.
 - Pass the run id from `launch` to every later command.
 - Treat every command as literal. Keep quoted text and flags unchanged.
-- Run CLI actions through `verify run` or the `drive-speak`, `drive-stop`, and `drive-render` commands named in the feature file.
+- Run CLI actions through `verify run` or the `drive-*` command named in the feature file.
+- Follow the Shared host rules in `SKILL.md`: no sudo, no `pkill -f`, nothing under `~/.config/omatalk` or `~/.config/omarchy`, and `flock -x` around timing drives but never around `launch`.
 - After a recipe changes voice or speed, set them back to `af_heart` and `1.0` before the next recipe.
 - Do not delete `evidence/` during cleanup.
 
@@ -49,4 +50,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Stop](./stop.md) covers cutting off an utterance that is already speaking.
 - [Status](./status.md) covers idle, speaking, and a Daemon that is not running.
 - [Render](./render.md) covers a script to a WAV file from arguments or stdin, its pauses, and its refusals.
-- [Config](./config.md) covers reading and writing voice, speed, media pause, and wake lead, and listing voices.
+- [Config](./config.md) covers reading and writing voice, speed, media pause, wake lead, and the memory saver wait, and listing voices.
+- [Lifecycle](./lifecycle.md) covers start to `model warm`, press to first audio, unload and reload, the memory floor, and intra-op threads.
+- [Panel](./panel.md) covers the bar panel's controls, offscreen, against the run's config.
+- [Installs](./installs.md) covers the install scenarios in the VM harness.
