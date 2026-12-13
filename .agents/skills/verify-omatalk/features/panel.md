@@ -21,7 +21,7 @@ The bar panel shows the Daemon's version and lets a user pick and preview a voic
 
 Preconditions:
 
-- `verify doctor "$RUN_ID"` prints `status: idle`, and the run's config is the one `launch` wrote.
+- `verify doctor "$RUN_ID"` prints `status: idle`, and the run's config is the one `launch` wrote. Use a plain launch: the `initial` step expects `unload_after_min = 0`, so a seam launch with `OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'` fails there.
 - `quickshell` is installed and `$OMARCHY_PATH/shell` (default `/usr/share/omarchy/shell`) has `Commons` and `Ui`.
 
 - **Every control.** Run `verify drive-panel "$RUN_ID"`. It opens the panel from `plugin/zerobearing.omatalk/Panel.qml` offscreen, wired to the run's binary, socket, and config, and runs the steps in `scripts/panel/shell.qml.in` in order. After each step it keeps `<step>.toml` and `<step>.png`, and `states.txt` has the panel's state line. Pass: `result.txt` is `ok`, which needs every line below and `real-config-mtime.txt` showing the same before and after.
@@ -36,6 +36,9 @@ Preconditions:
 
 ## Gotchas
 
+- The version label is the CLI binary's `version`, not the running Daemon's.
+- A saved unload value takes effect at the next press, because the Daemon re-reads the config per press. Live unload is `lifecycle.md`'s job.
+- `drive-panel` does not drive the Preview button, error lines, the Off label, the daemon-down note, or the dropdown search with its English-only filter (`af_`, `am_`, `bf_`, `bm_`). `tst_panel.qml` covers them (`make test-plugin`).
 - The harness swaps the panel's `KeyboardPanel` for `scripts/panel/CardStub.qml` and its `/usr/bin/omatalk` for the run's binary. If `Panel.qml` stops naming `/usr/bin/omatalk` as `launcherPath`, the drive refuses to start rather than run the installed binary.
 - `drive-panel` restores the run's config when it ends, so later drives start from `af_heart` and `1.0`.
 - The voice step speaks before `pause-on`, so the preview never pauses the user's media players. Keep that order when you add steps.

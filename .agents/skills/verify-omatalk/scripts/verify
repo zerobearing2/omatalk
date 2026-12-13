@@ -280,6 +280,7 @@ cmd_doctor() {
     "selection: $SELECTION" \
     "clipboard: $CLIPBOARD" \
     "notify: $NOTIFY_LOG" \
+    "log: $DAEMON_LOG" \
     "pcm: $PCM_DIR" \
     "evidence: $EVIDENCE"
 }
@@ -517,8 +518,7 @@ cmd_drive_stop() {
   begin_drive "$run_id"
   stdout_file="$DRIVE_DIR/stop-stdout.txt"
   if ! omatalk speak "$@" >"$DRIVE_DIR/speak-stdout.txt" 2>"$DRIVE_DIR/speak-stderr.txt"; then
-    stop_status_recorder
-    die "drive-stop: speak failed"
+    fail_drive "fail: speak failed" "drive-stop: speak failed"
   fi
   if ! speak_line=$(wait_for_line "$STATUS_FILE" "speaking" 15); then
     fail_drive "fail: never saw speaking" "drive-stop: status never reached speaking"
@@ -527,13 +527,13 @@ cmd_drive_stop() {
   if ! wait_for_line "$STATUS_FILE" "idle" 15 "$speak_line" >/dev/null; then
     fail_drive "fail: not idle after stop" "drive-stop: status did not return to idle"
   fi
-  stop_status_recorder
   if [ "$CODE" -ne 0 ]; then
-    die "drive-stop: stop exited $CODE"
+    fail_drive "fail: stop exited $CODE" "drive-stop: stop exited $CODE"
   fi
   if ! cmp -s "$stdout_file" <(printf 'ok\n'); then
-    die "drive-stop: stdout was not ok"
+    fail_drive "fail: stop stdout was not ok" "drive-stop: stdout was not ok"
   fi
+  stop_status_recorder
   if write_pcm_report "$DRIVE_DIR/pcm.txt"; then
     true
   fi

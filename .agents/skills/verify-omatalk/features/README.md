@@ -48,7 +48,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 - [Speak](./speak.md) covers text, a one-shot voice, the selection, the clipboard fallback, and an empty source.
 - [Stop](./stop.md) covers cutting off an utterance that is already speaking.
-- [Status](./status.md) covers idle, speaking, and a Daemon that is not running.
+- [Status](./status.md) covers idle, speaking, error, a Daemon that is not running, and the binary's version.
 - [Render](./render.md) covers a script to a WAV file from arguments or stdin, its pauses, and its refusals.
 - [Config](./config.md) covers reading and writing voice, speed, media pause, wake lead, and the memory saver wait, and listing voices.
 - [Lifecycle](./lifecycle.md) covers start to `model warm`, press to first audio, unload and reload, the memory floor, and intra-op threads.

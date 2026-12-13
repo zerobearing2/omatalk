@@ -44,7 +44,7 @@ Run this after launch, and again whenever a drive looks wrong, before the next d
 .agents/skills/verify-omatalk/scripts/verify doctor "$RUN_ID"
 ```
 
-Exit 0 means the recorded pid is alive, the socket is inside this run's instance directory, `omatalk version` matches `Cargo.toml`, the model files and libraries are present, the log contains `model warm`, and `status` is `idle` or `speaking`. Anything else exits 1 and is not worth driving. Do not point a command at the user Daemon to work around a failed doctor.
+Exit 0 means the recorded pid is alive, the socket is inside this run's instance directory, `omatalk version` matches `Cargo.toml`, the model files and libraries are present, the log contains `model warm`, and `status` is `idle` or `speaking`. Anything else exits 1 and is not worth driving. Do not point a command at the user Daemon to work around a failed doctor. On success it prints the paths later recipes use, including `log:`, the Daemon log.
 
 ## Drive
 
@@ -62,7 +62,7 @@ Exit 0 means the recorded pid is alive, the socket is inside this run's instance
 .agents/skills/verify-omatalk/scripts/verify drive-speak "$RUN_ID" -- "Hello from the omatalk verification run. This second sentence keeps the utterance speaking long enough to observe."
 ```
 
-`drive-stop` speaks, waits until `speaking`, sends `stop`, and requires a later `idle` plus stdout `ok`.
+`drive-stop` speaks, waits until `speaking`, sends `stop`, and requires a later `idle` plus stdout `ok`. A failure writes `result.txt` as `fail: speak failed`, `fail: stop exited N`, or `fail: stop stdout was not ok`, besides the never-`speaking` and not-`idle` failures.
 
 ```sh
 .agents/skills/verify-omatalk/scripts/verify drive-stop "$RUN_ID"
