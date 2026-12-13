@@ -10,6 +10,10 @@ Environment=OMATALK_MODELS=%h/.local/share/omatalk/models
 RuntimeDirectory=omatalk
 Restart=always
 RestartSec=500ms
+# Ten times an app's CPU share, so a busy build or browser cannot starve
+# synthesis into audible gaps (issue #76). Nice cannot do this: the CPU is
+# split between cgroups first, and a user unit cannot raise its priority.
+CPUWeight=1000
 
 [Install]
 # Not default.target: at boot that starts the Daemon before uwsm imports
