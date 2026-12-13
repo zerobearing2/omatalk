@@ -25,6 +25,20 @@ impl Daemon {
     }
 
     fn with_player(player: &str) -> Daemon {
+        Daemon::launch(player, "", &[])
+    }
+
+    /// A Daemon that counts a minute as `minute_ms` and unloads the model
+    /// after `unload_after_min` of them.
+    fn unloading(unload_after_min: u32, minute_ms: u32) -> Daemon {
+        Daemon::launch(
+            "player-capture",
+            &format!("unload_after_min = {unload_after_min}\n"),
+            &[("OMATALK_TEST_MINUTE_MS", minute_ms.to_string().into())],
+        )
+    }
+
+    fn launch(player: &str, extra_config: &str, extra_env: &[(&'static str, PathBuf)]) -> Daemon {
         let tmp = TempDir::new("socket");
         let dir = tmp.path();
         let config: String = fake_commands(|path| format!("[\"{path}\"]"))
@@ -33,6 +47,7 @@ impl Daemon {
                 "player" => format!("player = [\"{FAKES}/{player}\"]\n"),
                 _ => format!("{key} = {value}\n"),
             })
+            .chain(std::iter::once(extra_config.to_owned()))
             .collect();
         write(dir.join("config.toml"), config);
         write(dir.join("ticks.txt"), "1");
@@ -42,6 +57,7 @@ impl Daemon {
             ("OMATALK_SOCKET", dir.join("d.sock")),
             ("OMATALK_TEST_FAKE_ENGINE", PathBuf::from("1")),
         ]);
+        env.extend_from_slice(extra_env);
         let mut child = Command::new(common::OMATALK)
             .arg("daemon")
             .envs(env.clone())
@@ -97,6 +113,19 @@ impl Daemon {
             &format!("{count} {prefix:?} lines in play.log"),
             WAIT,
             || (log_lines(&log, prefix).len() >= count).then_some(()),
+        );
+    }
+
+    /// Lines of the Daemon's stderr that start with `prefix`.
+    fn daemon_log(&self, prefix: &str) -> usize {
+        log_lines(&self.path("daemon.log"), prefix).len()
+    }
+
+    fn wait_daemon_log(&self, prefix: &str, count: usize) {
+        wait_for(
+            &format!("{count} {prefix:?} lines in daemon.log"),
+            WAIT,
+            || (self.daemon_log(prefix) >= count).then_some(()),
         );
     }
 
@@ -311,4 +340,30 @@ fn cli_waits_out_the_daemons_slowest_speak_reply() {
 
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(result.stdout, "ok\n");
+}
+
+#[test]
+fn model_unloads_after_the_configured_minutes_of_idle() {
+    let daemon = Daemon::unloading(1, 200);
+    daemon.wait_daemon_log("model unloaded", 1);
+}
+
+#[test]
+fn a_press_after_the_unload_reloads_speaks_and_unloads_again() {
+    let daemon = Daemon::unloading(1, 200);
+    daemon.wait_daemon_log("model unloaded", 1);
+    assert_eq!(daemon.daemon_log("model loaded"), 0);
+
+    assert!(spoken_bytes(&daemon, "One sentence.") > 0, "no speech");
+    assert_eq!(daemon.daemon_log("model loaded"), 1);
+    // The press's own config sets the next wait, so the model unloads again.
+    daemon.wait_daemon_log("model unloaded", 2);
+}
+
+#[test]
+fn zero_unload_minutes_never_unloads() {
+    let daemon = Daemon::unloading(0, 50);
+    assert!(spoken_bytes(&daemon, "One sentence.") > 0, "no speech");
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(daemon.daemon_log("model unloaded"), 0);
 }

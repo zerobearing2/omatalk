@@ -12,6 +12,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use crate::config::{Config, Paths};
 use crate::exec;
@@ -42,7 +43,7 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
     // A bad config.toml leaves the model loaded; each press reports it.
     let unload_after = Config::load(&paths.config)
         .ok()
-        .and_then(|c| c.unload_after.get());
+        .and_then(|c| c.unload_after.with_minute(paths.minute).get());
     let (commands, inbox) = std::sync::mpsc::channel();
     let synth = Synth::spawn(engine, Box::new(load), REST_AFTER, unload_after);
     let actor = Actor::new(synth, commands.clone());
@@ -55,16 +56,17 @@ pub fn serve(paths: &Paths) -> Result<std::convert::Infallible, String> {
         let Ok(conn) = conn else {
             // EMFILE fails instantly until a connection thread frees an fd;
             // without the pause the loop spins a core.
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
             continue;
         };
         let commands = commands.clone();
         let config_path = paths.config.clone();
+        let minute = paths.minute;
         // Thread per request: a client that never sends `\n` costs one
         // sleeping thread for READ_DEADLINE, never the accept loop.
         let _ = std::thread::Builder::new()
             .name("omatalk-conn".into())
-            .spawn(move || connection(conn, &commands, &config_path));
+            .spawn(move || connection(conn, &commands, &config_path, minute));
     }
     unreachable!("UnixListener::incoming never ends")
 }
@@ -101,7 +103,12 @@ fn abort_on_panic_outside_synth() {
 }
 
 /// One request connection, start to finish, off the actor.
-fn connection(conn: UnixStream, actor: &Sender<Command>, config_path: &std::path::Path) {
+fn connection(
+    conn: UnixStream,
+    actor: &Sender<Command>,
+    config_path: &std::path::Path,
+    minute: Duration,
+) {
     let _ = conn.set_read_timeout(Some(protocol::READ_DEADLINE));
     let mut line = Vec::new();
     let read =
@@ -126,7 +133,7 @@ fn connection(conn: UnixStream, actor: &Sender<Command>, config_path: &std::path
             protocol::OK.to_owned()
         }
         Some(Request::Speak(req)) => {
-            speak(actor, config_path, req);
+            speak(actor, config_path, minute, req);
             protocol::OK.to_owned()
         }
     };
@@ -138,7 +145,12 @@ fn connection(conn: UnixStream, actor: &Sender<Command>, config_path: &std::path
 /// read" notify before the reply (tests read the notify log after `ok`).
 /// A malformed config.toml notifies `error: config.toml: ...` via the default
 /// notify command and changes nothing.
-fn speak(actor: &Sender<Command>, config_path: &std::path::Path, req: SpeakRequest) {
+fn speak(
+    actor: &Sender<Command>,
+    config_path: &std::path::Path,
+    minute: Duration,
+    req: SpeakRequest,
+) {
     let mut config = match Config::load(config_path) {
         Ok(c) => c,
         Err(e) => {
@@ -146,6 +158,7 @@ fn speak(actor: &Sender<Command>, config_path: &std::path::Path, req: SpeakReque
             return;
         }
     };
+    config.unload_after = config.unload_after.with_minute(minute);
     if let Some(voice) = req.voice {
         config.voice = voice;
     }

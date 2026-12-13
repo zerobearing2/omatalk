@@ -27,6 +27,8 @@ From the repo root:
 RUN_ID=$(.agents/skills/verify-omatalk/scripts/verify launch)
 ```
 
+`OMATALK_VERIFY_CONFIG_EXTRA` is appended to the run's `config.toml` before the Daemon starts, and the Daemon reads `unload_after_min` once at start. With `OMATALK_VERIFY_CONFIG_EXTRA='unload_after_min = 1'` and `OMATALK_TEST_MINUTE_MS=1000` in the environment, a minute is 1 s, so the memory-saver unload and reload drives take seconds.
+
 `launch` prints one line, the run id. It waits up to 90 seconds for a `model warm` line in the daemon log and `status` of `idle`.
 
 `launch` exits non-zero if the binary, models, or libraries are missing, or if the Daemon does not reach `idle`. If the Daemon started and failed, `launch` runs cleanup itself.

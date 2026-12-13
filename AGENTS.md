@@ -267,6 +267,13 @@ The black-box tests drive the built binary and the shell scripts in temp dirs,
 with the stubs in `tests/fakes/system` first on `PATH` and the fake engine
 (`OMATALK_TEST_FAKE_ENGINE=1`). Shared helpers are in `tests/common/`.
 
+`OMATALK_TEST_MINUTE_MS=<n>` makes the Daemon count one minute of
+`unload_after_min` as `n` milliseconds (a positive integer; anything else is
+ignored), at start and at each press. With `1000` and `unload_after_min = 1`
+the model unloads 1 s after warm, so lifecycle checks, including the live
+ones in `verify-omatalk`, take seconds. Unset, a minute is 60 s. It is a test
+seam: do not document it in the README's Config table.
+
 Tests that need the real onnxruntime, espeak-ng, or models are `#[ignore]`.
 Run them with `cargo test --release -- --ignored`.
 

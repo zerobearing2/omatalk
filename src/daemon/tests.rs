@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(10);
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// A real Actor and Synth, driven through the connection-thread
 /// `speak`, with the shell fakes from tests/fakes/ as helpers.
@@ -89,7 +90,7 @@ impl Harness {
             text: text.map(str::to_owned),
             voice: voice.map(|v| VoiceName::parse(v).unwrap()),
         };
-        speak(&self.commands, &self.config, req);
+        speak(&self.commands, &self.config, MINUTE, req);
     }
 
     fn state(&self) -> State {
@@ -240,7 +241,7 @@ fn cli_voice_travels_the_wire_and_binds_without_writing_config() {
 
     let (server, client) = UnixStream::pair().unwrap();
     let (commands, config) = (h.commands.clone(), h.config.clone());
-    std::thread::spawn(move || connection(server, &commands, &config));
+    std::thread::spawn(move || connection(server, &commands, &config, MINUTE));
     writeln!(&client, "{line}").unwrap();
     let mut reply = String::new();
     BufReader::new(&client).read_line(&mut reply).unwrap();
@@ -599,6 +600,7 @@ fn bind_refuses_while_a_live_daemon_answers_and_replaces_a_stale_socket() {
         config: dir.path().join("config.toml"),
         models: dir.path().to_owned(),
         fake_engine: true,
+        minute: MINUTE,
     };
     let live = bind(&paths).unwrap();
     assert!(bind(&paths).unwrap_err().contains("daemon already running"));
