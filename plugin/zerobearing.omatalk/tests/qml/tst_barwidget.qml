@@ -10,19 +10,30 @@ TestCase {
     source: Qt.resolvedUrl("../../BarWidget.qml")
   }
 
-  // The bar finds a panel's widget in its slot by the popout owner, and holds
-  // the tray's drawer open while that slot is in the tray section.
   QtObject {
     id: fakeBar
     property var activePopout: null
-    function requestPopout(owner) { activePopout = owner }
+    property var switchedFrom: null
+    function requestPopout(owner) {
+      if (activePopout === owner) return
+      if (activePopout) activePopout.closeForPopoutSwitch()
+      activePopout = owner
+    }
     function releasePopout(owner) { if (activePopout === owner) activePopout = null }
+    function switchPanelFrom(owner, direction) { switchedFrom = owner; return true }
+  }
+
+  QtObject {
+    id: otherPanel
+    function closeForPopoutSwitch() {}
   }
 
   property var widget: loader.item
   readonly property string usrBin: "/usr/bin/omatalk"
 
   function init() {
+    fakeBar.activePopout = null
+    fakeBar.switchedFrom = null
     Quickshell.envValues = { "XDG_RUNTIME_DIR": "/tmp" }
     loader.active = false
     loader.active = true
@@ -66,5 +77,20 @@ TestCase {
     compare(fakeBar.activePopout, widget)
     widget.close()
     compare(fakeBar.activePopout, null)
+  }
+
+  function test_another_panel_taking_over_closes_this_one() {
+    widget.bar = fakeBar
+    widget.open()
+    fakeBar.requestPopout(otherPanel)
+    compare(widget.opened, false)
+    compare(fakeBar.activePopout, otherPanel)
+  }
+
+  function test_tab_switches_from_the_widget() {
+    widget.bar = fakeBar
+    widget.open()
+    verify(widget.panelItem.switchPanel(1))
+    compare(fakeBar.switchedFrom, widget)
   }
 }

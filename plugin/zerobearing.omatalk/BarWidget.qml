@@ -72,10 +72,9 @@ BarWidget {
     if (panelLoader.item && panelLoader.item.close) panelLoader.item.close()
   }
 
-  // This widget, not the panel, is the bar's popout owner, so the bar finds it
-  // in its slot: a panel open from the tray section keeps the tray's drawer
-  // open. The bar calls closeForPopoutSwitch on its owner, and KeyboardPanel
-  // reads popoutSwitchClosing back off it, as the weather plugin's do.
+  // The bar matches its slot's widget against the popout owner to keep the
+  // tray drawer open. Bar calls closeForPopoutSwitch on the owner, and
+  // KeyboardPanel reads popoutSwitchClosing back off it.
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
 
   function closeForPopoutSwitch() {

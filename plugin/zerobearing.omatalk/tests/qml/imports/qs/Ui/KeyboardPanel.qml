@@ -10,8 +10,6 @@ Item {
   property int contentWidth
   property int contentHeight
 
-  // As the shell's KeyboardPanel does, the owner (else the panel itself) is
-  // the bar's popout identity while the panel is open.
   readonly property var coordinatorKey: owner || root
   onOpenChanged: {
     if (!bar) return
