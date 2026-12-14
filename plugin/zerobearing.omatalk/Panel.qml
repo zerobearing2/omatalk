@@ -9,6 +9,7 @@ Panel {
   moduleName: "zerobearing.omatalk"
 
   property var anchorItem: null
+  property var hostWidget: null
   property bool daemonUnavailable: false
   property string daemonState: "idle"
   property string glyph: ""
@@ -264,7 +265,7 @@ Panel {
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
-    owner: root
+    owner: root.hostWidget || root
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher

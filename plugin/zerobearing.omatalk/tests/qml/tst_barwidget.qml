@@ -10,6 +10,15 @@ TestCase {
     source: Qt.resolvedUrl("../../BarWidget.qml")
   }
 
+  // The bar finds a panel's widget in its slot by the popout owner, and holds
+  // the tray's drawer open while that slot is in the tray section.
+  QtObject {
+    id: fakeBar
+    property var activePopout: null
+    function requestPopout(owner) { activePopout = owner }
+    function releasePopout(owner) { if (activePopout === owner) activePopout = null }
+  }
+
   property var widget: loader.item
   readonly property string usrBin: "/usr/bin/omatalk"
 
@@ -49,5 +58,13 @@ TestCase {
 
     widget.applyState("idle")
     compare(widget.panelItem.statusLine, "Local TTS · F8 to speak")
+  }
+
+  function test_the_bar_sees_the_widget_as_the_open_panel() {
+    widget.bar = fakeBar
+    widget.open()
+    compare(fakeBar.activePopout, widget)
+    widget.close()
+    compare(fakeBar.activePopout, null)
   }
 }
