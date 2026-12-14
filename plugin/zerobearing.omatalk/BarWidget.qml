@@ -51,6 +51,7 @@ BarWidget {
     if (!target) return
     if ("bar" in target) target.bar = root.bar
     if ("anchorItem" in target) target.anchorItem = button
+    if ("hostWidget" in target) target.hostWidget = root
     if ("daemonUnavailable" in target) target.daemonUnavailable = root.daemonUnavailable
     if ("daemonState" in target) target.daemonState = root.daemonState
     if ("glyph" in target) target.glyph = root.glyph
@@ -69,6 +70,15 @@ BarWidget {
 
   function close() {
     if (panelLoader.item && panelLoader.item.close) panelLoader.item.close()
+  }
+
+  // The bar matches its slot's widget against the popout owner to keep the
+  // tray drawer open. Bar calls closeForPopoutSwitch on the owner, and
+  // KeyboardPanel reads popoutSwitchClosing back off it.
+  readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
+
+  function closeForPopoutSwitch() {
+    if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
   }
 
   onBarChanged: injectPanel()

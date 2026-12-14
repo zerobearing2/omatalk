@@ -9,6 +9,7 @@ Panel {
   moduleName: "zerobearing.omatalk"
 
   property var anchorItem: null
+  property var hostWidget: null
   property bool daemonUnavailable: false
   property string daemonState: "idle"
   property string glyph: ""
@@ -19,6 +20,13 @@ Panel {
   // PanelSlider only snaps `step` for wheel nudges — dragging reports
   // continuous precision, snapping is the caller's job per its own docs —
   // so both the live label and the committed value round through this.
+  // Tab moves to the next panel from this widget's slot, and the bar finds
+  // the slot by the widget, not by this panel.
+  function switchPanel(direction) {
+    if (bar && typeof bar.switchPanelFrom === "function") return bar.switchPanelFrom(root.hostWidget || root, direction)
+    return false
+  }
+
   function snapSpeed(v) { return Math.round(v * 10) / 10 }
 
   readonly property int wakeLeadMax: 2000
@@ -264,7 +272,7 @@ Panel {
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
-    owner: root
+    owner: root.hostWidget || root
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
