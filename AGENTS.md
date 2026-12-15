@@ -38,7 +38,8 @@ Releases (`docs/adr/0010-until-opr-the-package-installs-from-github-releases.md`
   `omarchy pkg add`. Retire both at 1.0.
 - `packaging/omatalk-bin/` is a PKGBUILD and the two alpm hooks with their
   scripts (`package-remove`, `package-restart`). The recipe in
-  omacom/omarchy-pkgs carries the same hooks. A hook change lands in both.
+  omacom/omarchy-pkgs carries the same hooks. A hook change lands in both,
+  with `tests/pack.rs` here and `tests/omatalk-package-hooks.py` there.
   `package-remove` also deletes each user's plugin link, but only a link into
   `/usr/share/omatalk/`. After an upgrade, `package-restart` restarts the
   Omarchy shell for each user whose running shell answers and whose plugin
